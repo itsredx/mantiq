@@ -1,0 +1,24 @@
+// probe p44_wasi_async_glue.nz — slice 44: the WASI cooperative
+// scheduler + mailbox channels as program-local IR (no runtime.c).
+// Run: nizam run probes/p44_wasi_async_glue.nz --target wasm32
+// Expect: async: r1=49 r2=55 v=42
+extern fn printf(fmt as cstr, ...) as i32
+async fn sq(x as i32) as i32:
+    return x * x
+async fn sum(n as i32) as i32:
+    var s as i32 = 0
+    var i as i32 = 1
+    while i <= n:
+        s = s + i
+        i = i + 1
+    return s
+fn main() as i32:
+    let t1 = spawn sq(7 to i32)
+    let t2 = spawn sum(10 to i32)
+    let r1 as i32 = await t1
+    let r2 as i32 = await t2
+    let ch as Channel[i32] = channel[i32](4 to i64)
+    ch.send(42 to i32)
+    let v as i32 = ch.recv()
+    printf("async: r1=%d r2=%d v=%d\n" to cstr, r1, r2, v)
+    return 0
