@@ -3330,6 +3330,12 @@ struct LLVMCodegen:
         let h32_execvp as i32 = self.rt_body_missing("define i32 @execvp(" to cstr)
         if h32_execvp == 1 to i32:
             append_cstr(out, "define i32 @execvp(ptr %file, ptr %argv) {\nentry:\n  ret i32 -1\n}\n\n")
+        // J2 slice 3: setrlimit has no WASI-libc binding (resource limits
+        // don't exist in a wasm sandbox); stub like fork/execvp above so
+        // the REPL's recycle path compiles but is inert on wasm.
+        let h32_setrlimit as i32 = self.rt_body_missing("define i32 @setrlimit(" to cstr)
+        if h32_setrlimit == 1 to i32:
+            append_cstr(out, "define i32 @setrlimit(i32 %res, ptr %rlim) {\nentry:\n  ret i32 -1\n}\n\n")
         let h32_waitpid as i32 = self.rt_body_missing("define i32 @waitpid(" to cstr)
         if h32_waitpid == 1 to i32:
             append_cstr(out, "define i32 @waitpid(i32 %pid, ptr %status, i32 %opts) {\nentry:\n  ret i32 -1\n}\n\n")
