@@ -98,6 +98,39 @@ snippet. Two options, in preference order:
 Measure: snippet→result latency, p50/p95, before/after (J0 baseline vs
 J1a vs J1b), session memory growth over 100 snippets.
 
+**Measured (101-snippet session: 35 fns, 10 structs, 10 const globals,
+44 executing; per-snippet driver over the REPL pipes):**
+
+| stage | total | p50 | p95 | max | clang forks |
+|---|---|---|---|---|---|
+| J0.2 | 51.4s | 482ms | 628ms | 2092ms | 100 |
+| J1a | 48.2s | 467ms | 517ms | 1149ms | 44 |
+| J1a + decl-defer + `-O0` | 8.5s | 14ms | 200ms | 219ms | 44 |
+
+- J1a deferral: declaration-only snippets (no synthetic-`@main`
+  statements, no runtime init stores, no user main) skip the clang fork
+  AND the `.so` link entirely — codegen reports pending work via
+  `repl_pending_stmts`, the source still accumulates. 57/101 snippets
+  deferred in the measured session.
+- Linker: REPL `.so`s always contain fresh IR (accumulated decls are
+  re-emitted per snippet), so zig's compilation cache never hits and
+  `-O2` costs ~420ms of clang per executing snippet. `-O0` halves that
+  (~195ms); system `clang -O0` (probed via `access("/usr/bin/clang")`,
+  zig cc `-O0` fallback) cuts it to ~130ms. Regular builds keep `-O2`.
+  Fresh-compile trap: benchmarking the link on an already-compiled `.ll`
+  measures a zig cache hit (~120ms) and looks fine — always use fresh
+  content.
+- `.so` chain depth does not inflate link time (116ms with a 40-`.so`
+  chain vs 121ms without) and executor RSS is flat (11→12.5MB over 101
+  snippets; each `.so` is ~20-50KB of code). Compiler RSS grows linearly
+  (~1.2MB/snippet, 5→128MB over 101) — re-parsing the growing
+  accumulated source; a J2 concern for very long sessions.
+- **Decision: J1b not needed.** p95 = 200ms is under the 300ms trigger;
+  the fork's residual cost (~130ms) is clang compiling fresh IR, not
+  process overhead, and in-process ORC would pay the same compile cost
+  plus libLLVM on every native build. Revisit only if snippet IR grows
+  to where -O0 codegen dominates the interactive experience.
+
 ### J2 — Incremental session state (1–2 slices)
 
 - Redefinition support (0035 explicitly lacks it): shadow-or-error policy

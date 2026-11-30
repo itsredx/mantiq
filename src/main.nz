@@ -428,9 +428,10 @@ fn perf_begin(p as ptr[PerfState], name as cstr) as i64:
 fn perf_end(p as ptr[PerfState], name as cstr, t0 as i64):
     if not (deref p).enabled:
         return
-    let _pe as i32 = printf("<<< Phase done: %s\n" to cstr, name)
-    let _pef as i32 = fflush(None to ptr)
     let t1 as i64 = perf_now_ns()
+    let p_ms as i64 = (t1 - t0) / 1000000 to i64
+    let _pe as i32 = printf("<<< Phase done: %s (%ld ms)\n" to cstr, name, p_ms)
+    let _pef as i32 = fflush(None to ptr)
     let rss_now as i64 = perf_rss_bytes()
     let a_now as i64 = mantiq_alloc_count()
     let b_now as i64 = mantiq_alloc_bytes()
@@ -843,7 +844,11 @@ fn compile_source(
     cache_dir as cstr,
     no_libc as bool,
 ) as bool:
+    // JIT J1a perf: the exe sha256 (~2 MB) runs per compile even when the
+    // cache is off (REPL); phase-instrument it to cost it out.
+    let t_exesha as i64 = perf_begin(perf, "exe_sha")
     let exe_sha as String = get_file_sha256("/proc/self/exe" to cstr)
+    perf_end(perf, "exe_sha", t_exesha)
     let flags_buf as ptr[u8] = malloc(512 to usize) to ptr[u8]
     let _fb as i32 = sprintf(flags_buf, "%d_%s_%d_%d_%s" to cstr, mode, target_str, if is_debug: 1 to i32 else: 0 to i32, if no_libc: 1 to i32 else: 0 to i32, exe_sha.data to cstr)
     let flags_sig as String = String.make(flags_buf to cstr)
@@ -1099,11 +1104,31 @@ fn compile_source(
         // snippet IR references only the runtime glue, libc, and user
         // externs.
         if repl_soshared:
+            // JIT J1a: a deferred snippet (no pending executable work)
+            // must not fork clang for an .so that will never be loaded —
+            // its declarations ride in the next executing snippet's IR.
+            // Skip straight to the arena reset that ends every compile.
+            if get_repl_pending_stmts() == 0 to i32:
+                mantiq_ast_arena_reset()
+                mantiq_intern_reset()
+                return True
+            let t_sol as i64 = perf_begin(perf, "so_link")
             let so_buf as ptr[u8] = malloc(65536 to usize) to ptr[u8]
             var so_len as usize = 0 to usize
             let so_cap as usize = 65400 to usize
-            memcpy((so_buf to usize + so_len) to ptr, "zig cc -O2 -shared -fPIC " to cstr, 26 to usize)
-            so_len = so_len + 25 to usize
+            // JIT J1a perf: REPL snippets re-emit accumulated decls, so
+            // every .so is FRESH IR — zig's compilation cache never hits
+            // and -O2 costs ~420 ms of clang per snippet. -O0 halves it
+            // (~195 ms); system clang -O0, when present, cuts it to
+            // ~130 ms. Regular builds keep -O2 (emitted programs stay
+            // optimized); the REPL is interactive and compile-latency-
+            // bound. Snippet runtime semantics are unaffected.
+            var cc_prefix as cstr = "zig cc -O0 -shared -fPIC " to cstr
+            if access("/usr/bin/clang" to cstr, 1 to i32) == 0 to i32:
+                cc_prefix = "clang -O0 -fPIC -shared " to cstr
+            let cc_pl as usize = strlen(cc_prefix)
+            memcpy((so_buf to usize + so_len) to ptr, cc_prefix, cc_pl + 1 to usize)
+            so_len = so_len + cc_pl
             let ll_sl as usize = strlen(ll_path)
             if so_len + ll_sl < so_cap:
                 memcpy((so_buf to usize + so_len) to ptr, ll_path, ll_sl + 1 to usize)
@@ -1127,6 +1152,7 @@ fn compile_source(
             deref ((so_buf to usize + so_len) to ptr[u8]) = 0 to u8
             let so_cmd_str as String = String.make(so_buf to cstr)
             let so_rc as i32 = system_ref(ref so_cmd_str)
+            perf_end(perf, "so_link", t_sol)
             so_cmd_str.deinit()
             free(so_buf to ptr)
             mantiq_ast_arena_reset()
@@ -1821,6 +1847,7 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
                 // hand the .so to the executor, then read its result
                 // line from the stderr pipe (stdout carries the
                 // snippet's own output to the terminal untouched)
+                let t_eh as i64 = perf_begin(perf, "exec_handoff")
                 let ob_len as usize = strlen(out_buf)
                 var w1 as isize = write(exec_in_fd, out_buf, ob_len)
                 let _w2 as isize = write(exec_in_fd, "\n" to cstr, 1 to usize)
@@ -1889,6 +1916,7 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
                 else:
                     // JITERR or unexpected reply: not accumulated
                     let _pj as i32 = printf("jit: %s\n" to cstr, rc_buf to cstr)
+                perf_end(perf, "exec_handoff", t_eh)
             elif exec_live:
                 // JIT J1a: declaration-only snippet (no synthetic-@main
                 // statements, no runtime init stores). No clang fork, no
