@@ -1771,6 +1771,24 @@ fn start_repl(
         sp_sb.append("/.cache/nizam/repl_session.nz" to cstr)
         let sp_str as String = sp_sb.to_string()
         sess_path = sp_str.data to cstr
+    // JIT J2 slice 3: recycle threshold (KB) + prev-.so sidecar path.
+    // Leak-mode (mantiq_free is a no-op for by-value aliasing safety)
+    // grows RSS with every re-parse; the recycle bounds it by re-execing
+    // the compiler with --resume. The executor child survives execvp
+    // (fds without CLOEXEC) and is adopted, so dlopen'd .so state and
+    // values persist across recycles.
+    extern fn getenv(name as cstr) as cstr
+    extern fn atoi(s as cstr) as i32
+    var max_rss_kb as i64 = 262144 to i64
+    let env_rss as cstr = getenv("NIZAM_REPL_MAX_RSS" to cstr)
+    if env_rss != None to cstr:
+        max_rss_kb = atoi(env_rss) to i64
+    let sc_sb as StringBuilder = StringBuilder.make()
+    sc_sb.append(sess_path)
+    sc_sb.append(".sos" to cstr)
+    let sc_str as String = sc_sb.to_string()
+    let sc_path as cstr = sc_str.data to cstr
+    var recycle_len as usize = 0 to usize
     var saved_len as usize = 0 to usize
     if resume_flag:
         if access(sess_path, 0 to i32) == 0 to i32:
@@ -1811,10 +1829,39 @@ fn start_repl(
     let py_code as cstr = "import sys, ctypes\nfor line in sys.stdin:\n    p = line.strip()\n    if not p:\n        continue\n    try:\n        lib = ctypes.CDLL(p, mode = ctypes.RTLD_GLOBAL)\n        sys.stderr.write('RC %d\\n' % lib.main())\n        sys.stderr.flush()\n    except Exception as e:\n        sys.stderr.write('JITERR %s\\n' % e)\n        sys.stderr.flush()\n" to cstr
     let fds_in as ptr[i32] = malloc(8 to usize) to ptr[i32]
     let fds_err as ptr[i32] = malloc(8 to usize) to ptr[i32]
+    // J2 slice 3: -1-init so the pipe-failure else below never closes
+    // garbage fd numbers — an adopted (recycled) image takes that else
+    // with all four slots still uninitialized, and zero-filled fresh
+    // heap made it close(0), killing stdin.
+    deref fds_in = -1 to i32
+    deref ((fds_in to usize + 4 to usize) to ptr[i32]) = -1 to i32
+    deref fds_err = -1 to i32
+    deref ((fds_err to usize + 4 to usize) to ptr[i32]) = -1 to i32
     var exec_live as bool = False
     var exec_in_fd as i32 = -1
     var exec_err_fd as i32 = -1
-    if pipe(fds_in) == 0 and pipe(fds_err) == 0:
+    // JIT J2 slice 3: after a session recycle (leak-mode RSS re-exec)
+    // the executor child SURVIVES execvp — fds without CLOEXEC carry
+    // over and the new process image adopts it instead of spawning a
+    // second executor (which would lose the dlopen'd .so state).
+    extern fn getenv(name as cstr) as cstr
+    extern fn atoi(s as cstr) as i32
+    let env_fdin as cstr = getenv("NIZAM_REPL_EXEC_IN_FD" to cstr)
+    let env_fderr as cstr = getenv("NIZAM_REPL_EXEC_ERR_FD" to cstr)
+    var adopt_live as bool = False
+    if env_fdin != None to cstr and env_fderr != None to cstr:
+        let fin as i32 = atoi(env_fdin)
+        let ferr as i32 = atoi(env_fderr)
+        if fin >= 0 to i32 and ferr >= 0 to i32:
+            exec_in_fd = fin
+            exec_err_fd = ferr
+            exec_live = True
+            adopt_live = True
+            let env_snip as cstr = getenv("NIZAM_REPL_SNIP_NO" to cstr)
+            if env_snip != None to cstr:
+                snip_no = atoi(env_snip)
+            let _pa as i32 = printf("[adopted executor from recycled process]\n" to cstr)
+    if not adopt_live and pipe(fds_in) == 0 and pipe(fds_err) == 0:
         let child_pid as i32 = fork()
         if child_pid == 0:
             // child: stdin <- command pipe, stderr -> result pipe,
@@ -1845,10 +1892,14 @@ fn start_repl(
             close(fds_err[0])
             close(fds_err[1])
     else:
-        close(fds_in[0])
-        close(fds_in[1])
-        close(fds_err[0])
-        close(fds_err[1])
+        if fds_in[0] >= 0 to i32:
+            close(fds_in[0])
+        if fds_in[1] >= 0 to i32:
+            close(fds_in[1])
+        if fds_err[0] >= 0 to i32:
+            close(fds_err[0])
+        if fds_err[1] >= 0 to i32:
+            close(fds_err[1])
     free(fds_in to ptr)
     free(fds_err to ptr)
     // prev .so path accumulator for the link line (1 MB — ~20k snippets)
@@ -1857,6 +1908,19 @@ fn start_repl(
     deref (sos_buf to ptr[u8]) = 0 to u8
     // rc line reader from the executor's stderr pipe
     let rc_buf as ptr[u8] = malloc(4096 to usize) to ptr[u8]
+    if adopt_live:
+        // JIT J2 slice 3: rebuild the prev-.so link-line chain from the
+        // sidecar written by the recycled process (space-separated
+        // paths, exactly the link-line format). sc_path is the fn-scope
+        // sidecar path (<sess_path>.sos).
+        let sc_f as ptr = fopen(sc_path, "rb" to cstr)
+        if sc_f != None to ptr:
+            let sc_got as usize = fread(sos_buf, 1 to usize, 1048576 to usize, sc_f)
+            let _scc as i32 = fclose(sc_f)
+            if sc_got > 0 to usize:
+                deref ((sos_buf to usize + sc_got) to ptr[u8]) = 0 to u8
+                sos_len = sc_got
+                repl_prev_sos_cstr = sos_buf to cstr
     while not eof_hit:
         let _pp as i32 = printf("%s> " to cstr, self_name)
         let _ppf as i32 = fflush(None to ptr)
@@ -2024,6 +2088,68 @@ fn start_repl(
         if accum_len != saved_len:
             let _sv as i32 = save_session(accum_buf, accum_len, sess_path)
             saved_len = accum_len
+            // JIT J2 slice 3: process recycle when leak-mode RSS
+            // crosses the threshold. sidecar + re-exec with --resume;
+            // the executor child survives execvp (no CLOEXEC) and is
+            // adopted, so the dlopen'd .so state and values persist.
+            // Guarded by recycle_len so a failed execvp never loops.
+            if exec_live and perf_rss_bytes() > (max_rss_kb * 1024 to i64) and accum_len != recycle_len:
+                let rss_kb as i64 = perf_rss_bytes() / 1024 to i64
+                let sc_w as ptr = fopen(sc_path, "wb" to cstr)
+                if sc_w != None to ptr:
+                    let _swr as usize = fwrite(sos_buf, 1 to usize, sos_len, sc_w)
+                    let _scw as i32 = fclose(sc_w)
+                let fd_buf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                extern fn setenv(name as cstr, value as cstr, overwrite as i32) as i32
+                let _sn1 as i32 = sprintf(fd_buf, "%d" to cstr, exec_in_fd)
+                let _se1 as i32 = setenv("NIZAM_REPL_EXEC_IN_FD" to cstr, fd_buf to cstr, 1 to i32)
+                let _sn2 as i32 = sprintf(fd_buf, "%d" to cstr, exec_err_fd)
+                let _se2 as i32 = setenv("NIZAM_REPL_EXEC_ERR_FD" to cstr, fd_buf to cstr, 1 to i32)
+                let _sn3 as i32 = sprintf(fd_buf, "%d" to cstr, snip_no)
+                let _se3 as i32 = setenv("NIZAM_REPL_SNIP_NO" to cstr, fd_buf to cstr, 1 to i32)
+                let _prc as i32 = printf("[repl: recycling process (RSS %ld KB); session continues]\n" to cstr, rss_kb)
+                let _pfc as i32 = fflush(None to ptr)
+                let exe_buf as ptr[u8] = make[u8](512 to usize) to ptr[u8]
+                extern fn readlink(path as cstr, buf as ptr[u8], bufsiz as usize) as isize
+                let el as isize = readlink("/proc/self/exe" to cstr, exe_buf, 511 to usize)
+                if el > 0 to isize:
+                    deref ((exe_buf to usize + el to usize) to ptr[u8]) = 0 to u8
+                    // The nizam-new wrap raises `ulimit -s unlimited`
+                    // (bare binaries deep-recurse in the parser and
+                    // segfault under the default 8MB stack). ulimit is
+                    // process state, NOT inherited across execvp —
+                    // re-raise it here with setrlimit so the recycled
+                    // image keeps the same headroom (rlimits DO survive
+                    // exec, as does the wrap's exported CPATH/
+                    // LD_LIBRARY_PATH environ). RLIMIT_STACK=3 on
+                    // x86_64 Linux; rlimit is two u64 fields, both
+                    // RLIM_INFINITY.
+                    extern fn setrlimit(res as i32, rlim as ptr) as i32
+                    let rlim_buf as ptr[u8] = make[u8](16 to usize) to ptr[u8]
+                    // RLIM_INFINITY = all-ones bit pattern (-1 as i64).
+                    deref (rlim_buf to ptr[i64]) = -1 to i64
+                    deref ((rlim_buf to usize + 8 to usize) to ptr[i64]) = -1 to i64
+                    let _srl as i32 = setrlimit(3 to i32, rlim_buf)
+                    extern fn execvp(file as cstr, argv as ptr[cstr]) as i32
+                    let exe_argv as ptr[cstr] = malloc(64 to usize) to ptr[cstr]
+                    var mode_word as cstr = "mantiq" to cstr
+                    if default_mode == LanguageMode.Nizam to i32:
+                        mode_word = "nizam" to cstr
+                    exe_argv[0] = exe_buf to cstr
+                    exe_argv[1] = "repl" to cstr
+                    exe_argv[2] = mode_word
+                    exe_argv[3] = "--resume" to cstr
+                    exe_argv[4] = sess_path
+                    var rai as i32 = 5 to i32
+                    if prof_flag:
+                        exe_argv[rai] = "--profile" to cstr
+                        rai = rai +1 to i32
+                    exe_argv[rai] = None to cstr
+                    let _exr as i32 = execvp(exe_buf to cstr, exe_argv)
+                // execvp returned (failed) — never re-recycle at this
+                // RSS level; continue in this process.
+                recycle_len = accum_len
+                let _prf as i32 = printf("[repl: recycle failed; continuing in this process]\n" to cstr)
         let _ff as i32 = fflush(None to ptr)
     let _pbye as i32 = printf("\nbye\n" to cstr)
     if accum_len != saved_len:

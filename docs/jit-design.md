@@ -140,7 +140,8 @@ J1a vs J1b), session memory growth over 100 snippets.
   key `.so`s by (snippet hash + session lineage), enabling session
   resume (`nizam repl --resume`).
 - Cross-snippet `declare` accuracy: emit declares from the *sema symbol
-  table*, not from textual scanning.
+  table*, not from textual scanning. (Resolved — see the stale-bullet
+  note after slice 3: codegen emits declares node-driven at call sites.)
 
 **Slice 1 landed — redefinition via row-aware versioned symbols.** A
 top-level `var`/`fn` redefined in a later REPL snippet no longer fails
@@ -197,8 +198,43 @@ replay mechanism — future work, together with the `.so` cache keyed on
 snippet hash + lineage if recompiles on resume ever matter; today
 resume recompiles nothing).
 
-- Cross-snippet `declare` accuracy: emit declares from the *sema symbol
-  table*, not from textual scanning.
+**Slice 3 landed — compiler-RSS recycle.** The compiler runs in
+deliberate leak-mode: `mantiq_free` is a no-op because by-value
+List/String copies alias node-owned storage and real frees corrupt the
+AST (UAF SIGSEGV under borrowck auto-drop), and the arena/intern
+"resets" are no-ops for the same reason. So the ~1.2MB/snippet
+compiler-RSS growth is architectural, not a bug. Rather than unsafe
+frees, the REPL bounds RSS by **recycling the process**: when RSS
+crosses a threshold (default 256 MB, `NIZAM_REPL_MAX_RSS` env to
+override — keep it above the ~60 MB fresh-process baseline or every
+snippet re-recycles), the REPL saves the session + writes the prev-`.so`
+link chain to a `<session>.sos` sidecar, re-raises `RLIMIT_STACK` to
+unlimited (`ulimit` is process state and does NOT survive execvp;
+rlimits and the wrap's exported CPATH/LD_LIBRARY_PATH do), and
+`execvp`s itself with `--resume`. The ctypes executor child survives
+execvp (pipe fds carry no CLOEXEC): the recycled image reads the fd
+numbers from `NIZAM_REPL_EXEC_IN_FD`/`EXEC_ERR_FD` env and **adopts**
+the executor instead of spawning a second one, so every dlopen'd `.so`
+and all runtime values persist across recycles; `NIZAM_REPL_SNIP_NO`
+keeps artifact naming continuous. This converts an unbounded leak into
+a bounded sawtooth with zero user-visible impact: old fns callable,
+values preserved, new fns composable (verified: `triple(5)=15 x=20`
+before and after a recycle; `quad(6)=24` defined after).
+
+Two subtle bugs surfaced on the way, both fixed: (1) the executor-spawn
+guard's failure branch (`else: close(fds_in[0]) ...`) ran in the adopted
+image with all four fd slots still uninitialized — zero-filled fresh
+heap made it `close(0)`, killing stdin (read EOF → instant "bye");
+slots are now -1-initialized and each close guarded. (2) `execvp`'d
+image died silently because the wrap's `ulimit -s unlimited` was lost —
+fixed with `setrlimit(RLIMIT_STACK, RLIM_INFINITY)` before exec.
+
+- Cross-snippet `declare` accuracy: RESOLVED / stale bullet — since the
+  J0.2 node-driven codegen, external declares are emitted at the call
+  site whenever the callee isn't defined in the current module (codegen
+  `external_decls`), never by scanning prior snippets' text. The
+  remaining `rt_decl_present` scans are per-module runtime-glue checks
+  (sqrt/ceil/CPython linkage), not cross-snippet.
 
 ### J3 — Research tiering (paper-track, see research doc)
 
