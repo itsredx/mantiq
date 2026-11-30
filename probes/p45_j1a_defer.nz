@@ -1,0 +1,29 @@
+// probe p45_j1a_defer.nz — JIT J1a session-module batching (slice 45).
+//
+// In the J0.2 .so-chain REPL, declaration-only snippets (fns, structs,
+// constant globals — nothing for the synthetic @main to execute) no
+// longer fork clang or dlopen a .so. Codegen reports zero pending
+// statements and start_repl prints "[deferred]"; the snippet's source is
+// committed to the accumulation buffer and its declarations re-appear in
+// the next executing snippet's module IR. Executing snippets (top-level
+// statements, non-constant scalar var inits) still compile + run one
+// batched .so — fewer, larger .so's than J0.2's one-per-snippet.
+//
+// File-mode check (this run): the same pipeline still emits a trivial
+// synthetic main for a declarations-only module — linkability unchanged.
+//
+// In a REPL session:
+//   s1: extern fn printf(fmt as cstr, ...) as i32      -> [deferred]
+//   s2: fn sq(v as i32) as i32: return v * v end       -> [deferred]
+//   s3: printf("sq(7)=%d\n" to cstr, sq(7))            -> sq(7)=49
+//       (one clang fork total, covering s1..s3)
+
+
+extern fn printf(fmt as cstr, ...) as i32
+
+
+fn sq(v as i32) as i32:
+    return v * v
+
+
+printf("sq(7)=%d\n" to cstr, sq(7))

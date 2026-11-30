@@ -1313,6 +1313,25 @@ fn set_repl_mode(v as bool):
 var repl_extern_globals as bool = False
 
 
+// JIT J1a (slice 45): declaration-only REPL snippets defer the clang
+// fork and executor handoff. emit_program reports whether THIS compile
+// produced any pending executable work (synthetic-@main statements at/
+// after repl_stmt_min_row, runtime init stores for this snippet's
+// non-constant top-level scalars, or a user-defined main). start_repl
+// reads the flag after compile_source: 0 = skip linking, the snippet's
+// declarations ride along in the next executing snippet's module IR
+// (source accumulation re-emits them).
+var repl_pending_stmts as i32 = 0
+
+
+fn set_repl_pending_stmts(v as i32):
+    repl_pending_stmts = v
+
+
+fn get_repl_pending_stmts() as i32:
+    return repl_pending_stmts
+
+
 fn set_repl_extern_globals(v as bool):
     repl_extern_globals = v
 
@@ -4022,6 +4041,14 @@ struct LLVMCodegen:
                 else:
                     self.emit_node(decl)
             i = i + 1 to i64
+            // JIT J1a: report pending executable work for the .so-chain
+            // REPL (see repl_pending_stmts). A user-defined main always
+            // executes (J0.2 semantics); otherwise statements at/after
+            // the accumulation threshold decide.
+            if has_user_main:
+                set_repl_pending_stmts(1)
+            if stmts.length() > 0 to i64:
+                set_repl_pending_stmts(1)
         if not has_user_main and (stmts.length() > 0 to i64 or repl_mode):
             append_cstr(ref (deref self).main_out, "define i32 @main() {\nentry:\n" to cstr)
             (deref self).current_return_type = String.make("i32" to cstr)
@@ -4051,6 +4078,7 @@ struct LLVMCodegen:
                                     let gt_c as cstr = g_t.data to cstr
                                     let is_scalar as bool = strcmp(gt_c, "i32" to cstr) == 0 or strcmp(gt_c, "i64" to cstr) == 0 or strcmp(gt_c, "i8" to cstr) == 0 or strcmp(gt_c, "i1" to cstr) == 0 or strcmp(gt_c, "double" to cstr) == 0 or strcmp(gt_c, "float" to cstr) == 0 or strcmp(gt_c, "ptr" to cstr) == 0 or strcmp(gt_c, "i16" to cstr) == 0
                                     if is_scalar:
+                                        set_repl_pending_stmts(1)
                                         let g_reg as ptr[u8] = self.emit_expr(g_init)
                                         append_cstr(ref (deref self).main_out, "  store " to cstr)
                                         append_str(ref (deref self).main_out, g_t)

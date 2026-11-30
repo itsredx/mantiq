@@ -12,7 +12,7 @@ import borrowck
 from borrowck import BorrowChecker
 from cfg import CFGAnalyzer
 import codegen
-from codegen import LLVMCodegen, set_repl_extern_globals, set_repl_mode, set_repl_stmt_min_row
+from codegen import LLVMCodegen, get_repl_pending_stmts, set_repl_extern_globals, set_repl_mode, set_repl_pending_stmts, set_repl_stmt_min_row
 from dce import DeadCodeEliminator
 from error import DiagnosticEngine
 from fmt import fmt_transform
@@ -1800,6 +1800,10 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
         memcpy((work_buf to usize + accum_len) to ptr, snip_buf, snip_len)
         deref ((work_buf to usize + accum_len + snip_len) to ptr[u8]) = 0 to u8
         set_repl_stmt_min_row(accum_rows)
+        // JIT J1a: codegen reports pending executable work during this
+        // compile (see repl_pending_stmts); declaration-only snippets
+        // skip the clang fork and executor handoff below.
+        set_repl_pending_stmts(0)
         let out_buf as ptr[u8] = malloc(160 to usize) to ptr[u8]
         if exec_live:
             repl_soshared = True
@@ -1813,7 +1817,7 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
         perf.enabled = prof_flag
         let ok as bool = compile_source(work_buf to cstr, "<repl>" to cstr, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
         if ok:
-            if exec_live:
+            if exec_live and get_repl_pending_stmts() == 1 to i32:
                 // hand the .so to the executor, then read its result
                 // line from the stderr pipe (stdout carries the
                 // snippet's own output to the terminal untouched)
@@ -1885,6 +1889,21 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
                 else:
                     // JITERR or unexpected reply: not accumulated
                     let _pj as i32 = printf("jit: %s\n" to cstr, rc_buf to cstr)
+            elif exec_live:
+                // JIT J1a: declaration-only snippet (no synthetic-@main
+                // statements, no runtime init stores). No clang fork, no
+                // executor handoff — the snippet's declarations were
+                // emitted into this snippet's .ll only as a byproduct;
+                // the next executing snippet re-emits them in its module
+                // IR from the accumulated source. Just commit the source.
+                var nl_d as usize = 0 to usize
+                while nl_d < snip_len:
+                    if deref ((snip_buf to usize + nl_d) to ptr[u8]) == 10 to u8:
+                        accum_rows = accum_rows + 1 to i64
+                    nl_d = nl_d + 1 to usize
+                memcpy((accum_buf to usize + accum_len) to ptr, snip_buf, snip_len)
+                accum_len = accum_len + snip_len
+                let _pd1 as i32 = printf("[deferred]\n" to cstr)
             else:
                 // J0.1 fallback: per-snippet executable
                 var nl_i as usize = 0 to usize
