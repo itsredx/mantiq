@@ -1682,10 +1682,44 @@ var repl_prev_sos_cstr as cstr = None to cstr
 
 
 // Slice 41 (JIT J0.0): interactive REPL — reads snippet lines until a
+// JIT J2 slice 2: write the accumulated session source to the session
+// file (mkdir -p the parent directory first). Best-effort — failures
+// return -1 and never disturb the running session.
+fn save_session(accum_buf as ptr[u8], accum_len as usize, sess_path as cstr) as i32:
+    if accum_len == 0 to usize:
+        return 0 to i32
+    let slen as usize = strlen(sess_path)
+    var last_sl as usize = 0 to usize
+    var si as usize = 0 to usize
+    while si < slen:
+        if deref ((sess_path to usize + si) to ptr[u8]) == 47 to u8:
+            last_sl = si
+        si = si + 1 to usize
+    if last_sl > 0 to usize:
+        let dbuf as ptr[u8] = make[u8](last_sl + 1 to usize) to ptr[u8]
+        let _cp as ptr = memcpy(dbuf to ptr, sess_path, last_sl)
+        deref ((dbuf to usize + last_sl) to ptr[u8]) = 0 to u8
+        let _mk as i32 = mantiq_mkdir_p(dbuf to cstr)
+        free(dbuf to ptr)
+    let f as ptr = fopen(sess_path, "wb" to cstr)
+    if f == None to ptr:
+        return -1 to i32
+    let w as usize = fwrite(accum_buf, 1 to usize, accum_len, f)
+    let _fc as i32 = fclose(f)
+    if w != accum_len:
+        return -1 to i32
+    return 0 to i32
+
+
 // blank line, runs the full in-process pipeline per snippet, executes
 // the result natively. J0.1: declarations persist via source
 // accumulation; J0.2: cross-snippet .so linkage via the executor child.
-fn start_repl(default_mode as i32, prof_flag as bool) as i32:
+fn start_repl(
+    default_mode as i32,
+    prof_flag as bool,
+    resume_flag as bool,
+    session_path_arg as cstr,
+) as i32:
     extern fn read(fd as i32, buf as ptr, count as usize) as isize
     extern fn write(fd as i32, buf as ptr, count as usize) as isize
     extern fn malloc(sz as usize) as ptr
@@ -1721,6 +1755,40 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
     let work_buf as ptr[u8] = malloc(8650752 to usize) to ptr[u8]
     var accum_len as usize = 0 to usize
     var accum_rows as i64 = 0 to i64
+    // JIT J2 slice 2: session save/resume. Default file under
+    // $HOME/.cache/nizam; --resume [path] reloads it into the
+    // accumulation buffer WITHOUT executing (old statements are all
+    // "past" — the min_row filter keeps them out of synthetic mains).
+    // Declarations, fns, structs and constant globals come back into
+    // scope; runtime-computed values would need replay and don't
+    // survive. Every committed snippet auto-saves when the source grew.
+    var sess_path as cstr = session_path_arg
+    if sess_path == None to cstr:
+        extern fn getenv(name as cstr) as cstr
+        let home as cstr = getenv("HOME" to cstr)
+        let sp_sb as StringBuilder = StringBuilder.make()
+        sp_sb.append(home)
+        sp_sb.append("/.cache/nizam/repl_session.nz" to cstr)
+        let sp_str as String = sp_sb.to_string()
+        sess_path = sp_str.data to cstr
+    var saved_len as usize = 0 to usize
+    if resume_flag:
+        if access(sess_path, 0 to i32) == 0 to i32:
+            let rf as ptr = fopen(sess_path, "rb" to cstr)
+            if rf != None to ptr:
+                let got as usize = fread(accum_buf, 1 to usize, 8388608 to usize, rf)
+                let _fcr as i32 = fclose(rf)
+                accum_len = got
+                var rl as usize = 0 to usize
+                while rl < got:
+                    if deref ((accum_buf to usize + rl) to ptr[u8]) == 10 to u8:
+                        accum_rows = accum_rows + 1 to i64
+                    rl = rl + 1 to usize
+                saved_len = accum_len
+                let _pr1 as i32 = printf("[resumed %lld lines from %s]\n" to cstr, accum_rows, sess_path)
+        else:
+            let _pw as i32 = printf("[no session at %s; starting fresh]\n" to cstr, sess_path)
+    let _psf as i32 = printf("[session file: %s]\n" to cstr, sess_path)
     set_repl_mode(True)
     // JIT J2: sema gets the same flag — top-level redefinitions become
     // versioned symbols (name.rN) with row-aware reference resolution
@@ -1951,8 +2019,15 @@ fn start_repl(default_mode as i32, prof_flag as bool) as i32:
                 let rc as i32 = mantiq_run_command_direct(run_argv)
                 free(run_argv to ptr)
                 let _pr as i32 = printf("[exit %d]\n" to cstr, rc)
+        // JIT J2 slice 2: auto-save when this snippet grew the source
+        // (JITERR paths leave accum_len unchanged — no write).
+        if accum_len != saved_len:
+            let _sv as i32 = save_session(accum_buf, accum_len, sess_path)
+            saved_len = accum_len
         let _ff as i32 = fflush(None to ptr)
     let _pbye as i32 = printf("\nbye\n" to cstr)
+    if accum_len != saved_len:
+        let _sv2 as i32 = save_session(accum_buf, accum_len, sess_path)
     let _ff2 as i32 = fflush(None to ptr)
     free(snip_buf to ptr)
     free(accum_buf to ptr)
@@ -1985,12 +2060,32 @@ fn main(argc as i32, argv as ptr[cstr]) as i32:
     if strcmp(cmd, "repl" to cstr) == 0:
         // Slice 41 (JIT J0.0): `repl [nizam|mantiq]` — per Decision 0035's
         // interface; fresh pipeline state per snippet in J0.0.
+        // JIT J2 slice 2: `--resume [path]` — reload the saved session
+        // source into the accumulation buffer without executing it
+        // (declarations, fns, structs and constant globals come back
+        // into scope; runtime-computed values do not survive — they
+        // would need replay). Every committed snippet and the exit
+        // path auto-save the session source.
         var repl_mode as i32 = default_mode
-        if argc >= 3 and strcmp(get_arg(argv, 2 to i32), "nizam" to cstr) == 0:
-            repl_mode = LanguageMode.Nizam to i32
-        elif argc >= 3 and strcmp(get_arg(argv, 2 to i32), "mantiq" to cstr) == 0:
-            repl_mode = LanguageMode.Mantiq to i32
-        return start_repl(repl_mode, prof_flag)
+        var resume_flag as bool = False
+        var resume_path as cstr = None to cstr
+        extern fn strncmp(s1 as cstr, s2 as cstr, n as usize) as i32
+        var ri as i32 = 2 to i32
+        while ri < argc:
+            let a as cstr = get_arg(argv, ri)
+            if strcmp(a, "nizam" to cstr) == 0:
+                repl_mode = LanguageMode.Nizam to i32
+            elif strcmp(a, "mantiq" to cstr) == 0:
+                repl_mode = LanguageMode.Mantiq to i32
+            elif strcmp(a, "--resume" to cstr) == 0:
+                resume_flag = True
+                if ri + 1 to i32 < argc:
+                    let nxt as cstr = get_arg(argv, ri + 1 to i32)
+                    if strcmp(nxt, "nizam" to cstr) != 0 and strcmp(nxt, "mantiq" to cstr) != 0 and strncmp(nxt, "--" to cstr, 2 to usize) != 0:
+                        resume_path = nxt
+                        ri = ri + 1 to i32
+            ri = ri + 1 to i32
+        return start_repl(repl_mode, prof_flag, resume_flag, resume_path)
     if strcmp(cmd, "version" to cstr) == 0 or strcmp(cmd, "--version" to cstr) == 0:
         let _p4 as i32 = printf("%s Self-Hosting Compiler v0.1.0\n" to cstr, self_name)
         let _f2 as i32 = fflush(None to ptr)

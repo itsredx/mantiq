@@ -179,9 +179,24 @@ next executing `.so`; a non-constant init (`var z = z + 41`) runtime-
 stores to `@z.r1` and executes immediately. Versioning overhead on the
 101-snippet regression: total 8.7s vs 8.5s, outputs byte-identical.
 
-- Persistent compiled cache: reuse the existing `--cache-dir` machinery to
-  key `.so`s by (snippet hash + session lineage), enabling session
-  resume (`nizam repl --resume`).
+**Slice 2 landed — session save/resume.** `nizam repl --resume [path]`
+reloads the saved session source into the accumulation buffer WITHOUT
+executing it (the min_row filter already keeps past statements out of
+synthetic mains). The session source auto-saves on every committed
+snippet (only when the source grew — JITERR paths don't write) and at
+exit, defaulting to `$HOME/.cache/nizam/repl_session.nz`; `--resume`
+accepts an explicit path, and mode words (`nizam`/`mantiq`) are never
+consumed as paths. This makes sessions crash-resilient: SIGKILL
+mid-session, `--resume`, and the definitions are back. Restored on
+resume: the full compile context (sema symbol table via re-parse, fns,
+structs, const globals — each versioned symbol's registry is rebuilt
+from the same rows, so J2 version numbering is stable across resume).
+Not restored: runtime-computed global values (non-constant inits'
+stores belong to the past and don't replay; they'd need a value-dump/
+replay mechanism — future work, together with the `.so` cache keyed on
+snippet hash + lineage if recompiles on resume ever matter; today
+resume recompiles nothing).
+
 - Cross-snippet `declare` accuracy: emit declares from the *sema symbol
   table*, not from textual scanning.
 
