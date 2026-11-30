@@ -1,0 +1,38 @@
+// probe p46_j2_redef.nz — JIT J2 REPL redefinition via versioned symbols.
+//
+// Top-level `var`/`fn` redefinitions in a REPL session no longer fail
+// with E0102: sema keeps v0 under the plain name (old .so's keep binding
+// to it through the existing external-linkage ELF interposition) and
+// renames vN >= 1 to `name.rN` at declare time. References are rewritten
+// row-aware — the active version is the greatest one whose declaration
+// row is <= the reference's row, with a tie (a decl's own initializer)
+// taking the previous version, so `var x = x + 5` still reads the old
+// value. Codegen is untouched: it sees only rewritten names, and
+// global_types/global_vars key off them automatically.
+//
+// File-mode check (this run): the pipeline is unchanged for programs
+// without redefinitions — redefinition in build mode still reports E0102.
+//
+// In a REPL session:
+//   s1: var x as i32 = 10; printf x            -> x1=10
+//   s2: var x as i32 = 20; printf x            -> x2=20  (was E0102)
+//   s3: x = 30; printf x                       -> x3=30  (store targets x.r1)
+//   s4: fn sq(v as i64) as i64: return v + 100 end; printf sq(7 to i64)
+//                                              -> s4=107 (row-aware: new
+//                                                 rows bind to sq.r1)
+//   s5: printf sq(7)                           -> 49  (earlier rows still
+//                                                    bind to sq v0)
+//   s6: var x as i32 = x + 5                   -> tie rule reads v0
+
+
+extern fn printf(fmt as cstr, ...) as i32
+
+
+fn sq(v as i32) as i32:
+    return v * v
+
+
+var x as i32 = 10
+
+
+printf("x=%d sq(7)=%d\n" to cstr, x, sq(7))

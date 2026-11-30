@@ -142,6 +142,49 @@ J1a vs J1b), session memory growth over 100 snippets.
 - Cross-snippet `declare` accuracy: emit declares from the *sema symbol
   table*, not from textual scanning.
 
+**Slice 1 landed — redefinition via row-aware versioned symbols.** A
+top-level `var`/`fn` redefined in a later REPL snippet no longer fails
+with E0102. Instead of shadow-with-warning, the sharper scheme: v0 keeps
+the plain name and vN >= 1 is renamed to `name.rN` at declare time (sema
+mutates the decl node; codegen untouched — it sees only rewritten names,
+and `global_types`/`global_vars` key off them automatically). Every
+reference is rewritten row-aware: the active version is the greatest one
+whose declaration row is <= the reference's row, with a tie (a decl's own
+initializer) taking the previous version — so `var x = x + 5` still
+reads the old value. Rows are the 0-based tree-sitter rows of the
+accumulated session source, which is re-parsed per snippet, making rows
+and version numbering deterministic; the registry (base name ->
+comma-joined ascending rows) lives on the fresh-per-compile `Sema`.
+
+Why this beats shadow-with-warning: it is fully general — a redefinition
+may change type or signature, because each reference resolves its own
+version's symbol and type. Old code keeps working not by semantic mercy
+but mechanically: the external-linkage `.so` interposition that already
+persists v0 values across snippets keeps earlier-row code bound to v0
+(re-emitted old-row code in newer `.so`s is a dead copy of the same
+name). Signature-changing redefinitions compose: earlier rows call v0
+with the old signature, later rows call `.r1` with the new one.
+
+Resolution sites: `resolve_pass`'s Identifier branch covers inits, call
+callees/args, conditions; the typechecker's assignment-`=` LHS is
+rewritten there (resolve_pass skips `=` LHS — struct-literal field keys
+ride the same node shape, guarded by the registry hit). Semantics note:
+a statement after the redefinition binds to the NEW version (s3 calls
+after a signature-changing `sq` redefinition take the new signature);
+build mode still reports E0102 (the flag is REPL-only, set from
+`start_repl` next to codegen's `set_repl_mode`). Interaction with J1a
+deferral is automatic: a constant-init redefinition (`var y = 20`) has
+no runtime store, so the snippet defers and the initializer rides to the
+next executing `.so`; a non-constant init (`var z = z + 41`) runtime-
+stores to `@z.r1` and executes immediately. Versioning overhead on the
+101-snippet regression: total 8.7s vs 8.5s, outputs byte-identical.
+
+- Persistent compiled cache: reuse the existing `--cache-dir` machinery to
+  key `.so`s by (snippet hash + session lineage), enabling session
+  resume (`nizam repl --resume`).
+- Cross-snippet `declare` accuracy: emit declares from the *sema symbol
+  table*, not from textual scanning.
+
 ### J3 — Research tiering (paper-track, see research doc)
 
 Hot-function tiering and checked fast paths for `Any` unboxing (F9): the

@@ -1879,6 +1879,12 @@ struct TypeChecker:
             if strcmp(node_op(node).data to cstr, "." to cstr) == 0:
                 ret_type = make_type(TypeKind.Any)
             elif strcmp(node_op(node).data to cstr, "=" to cstr) == 0:
+                // JIT J2: resolve_pass skips assignment LHS — rewrite a
+                // redefined top-level symbol's reference here so the
+                // store targets the active version (row-aware, no-op
+                // outside REPL sessions).
+                if node_kind(left) == NodeType.Identifier:
+                    let _rw as i32 = (deref (deref self).sema).repl_maybe_rewrite(left)
                 let left_t as ptr[Type] = self.typecheck_node(left)
                 if left_t != None to ptr[Type]:
                     if node_kind(right) == NodeType.NumberLiteral:

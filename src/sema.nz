@@ -249,6 +249,23 @@ fn check_sig_has_py_types(fn_node as ptr[Node]) as bool:
     return False
 
 
+// ── JIT J2: REPL redefinition via versioned symbols ──────────────────────────
+// A top-level var/fn redefined in a later REPL snippet does not error: v0
+// keeps the plain name (old .so's keep binding to it through the existing
+// ELF interposition linkage) and vN >= 1 is renamed to `name.rN` at declare
+// time. References are rewritten row-aware — the active version is the
+// greatest one whose declaration row is <= the reference's row, with a tie
+// (a decl's own initializer) taking the previous version. Codegen sees only
+// rewritten names and needs no changes. Re-parsing the accumulated source
+// every snippet makes both the rows and the version numbering deterministic.
+// Set once per REPL session from main (mirrors codegen's set_repl_mode).
+var sema_repl_mode as bool = False
+
+
+public fn set_sema_repl_mode(v as bool):
+    sema_repl_mode = v
+
+
 // ── Sema ─────────────────────────────────────────────────────────────────────
 struct Sema:
     public var current_scope as ptr[Scope]
@@ -284,6 +301,12 @@ struct Sema:
     // registry. Populated by check_and_register_struct_drop; main bridges
     // the same Dict into LLVMCodegen for the codegen phase.
     public var needs_drop_types as Dict[String, bool]
+    // JIT J2: REPL redefinition registry. Base name -> comma-joined
+    // ascending absolute declaration rows ("v0row,v1row,...") of every
+    // version of a redefined top-level var/fn. Fresh per compile (the
+    // accumulated session source is re-parsed per snippet), so rows are
+    // stable and version numbering deterministic across re-reparses.
+    public var repl_versions as Dict[String, String]
 
     public fn init_sema(self as ptr[Sema], file_path as cstr):
         (deref self).mode = LanguageMode.Nizam
@@ -303,6 +326,7 @@ struct Sema:
         (deref self).loaded_module_paths = List[String]()
         (deref self).active_closure_depth = 0 to i32
         (deref self).needs_drop_types = Dict[String, bool]()
+        (deref self).repl_versions = Dict[String, String]()
 
         let gs as ptr[Scope] = make_scope_with_capacity(None to ptr[Scope], None to ptr[Node], 512 to i32)
         (deref self).global_scope = gs
@@ -1042,6 +1066,123 @@ struct Sema:
             k = k - 1 to i64
         return 0
 
+    fn repl_version_count(self as ptr[Sema], rows_csv as String) as i64:
+        var n as i64 = 1 to i64
+        var i as usize = 0 to usize
+        while i < rows_csv.len:
+            if deref ((rows_csv.data to usize + i) to ptr[u8]) == 44 to u8:
+                n = n + 1 to i64
+            i = i + 1 to usize
+        return n
+
+    fn repl_make_versioned(self as ptr[Sema], base as String, k as i64) as String:
+        extern fn snprintf(str as ptr[u8], size as usize, format as cstr, ...) as i32
+        let buf as ptr[u8] = make[u8](320 to usize) to ptr[u8]
+        let blen as i32 = base.len to i32
+        let vn as i32 = snprintf(buf, 319 to usize, "%.*s.r%lld" to cstr, blen, base.data, k)
+        deref ((buf to usize + vn) to ptr[u8]) = 0 to u8
+        return String(data = buf, len = vn to usize, capacity = 320 to usize)
+    // The declaration row of version `idx` (0-based) in a comma-joined
+    // row list.
+    fn repl_row_of(self as ptr[Sema], rows_csv as String, idx as i64) as i64:
+        var cur as i64 = 0 to i64
+        var seen as bool = False
+        var vi as i64 = 0 to i64
+        var i as usize = 0 to usize
+        while i < rows_csv.len:
+            let c as u8 = deref ((rows_csv.data to usize + i) to ptr[u8])
+            if c == 44 to u8:
+                if vi == idx:
+                    return cur
+                vi = vi + 1 to i64
+                cur = 0 to i64
+                seen = False
+            else:
+                let d as i64 = (c - 48 to u8) to i64
+                cur = (cur * (10 to i64)) +d
+                seen = True
+            i = i + 1 to usize
+        if seen and vi == idx:
+            return cur
+        return 0
+    // Greatest version index whose declaration row is <= ref_row. A tie
+    // (the reference sits in that version's own initializer) takes the
+    // previous version, so `var x = x + 1` redefinitions still read v0.
+    fn repl_active_version(self as ptr[Sema], rows_csv as String, ref_row as i64) as i64:
+        var idx as i64 = 0 to i64
+        var best as i64 = 0 to i64
+        var cur as i64 = 0 to i64
+        var seen as bool = False
+        var i as usize = 0 to usize
+        while i < rows_csv.len:
+            let c as u8 = deref ((rows_csv.data to usize + i) to ptr[u8])
+            if c == 44 to u8:
+                if cur <= ref_row:
+                    best = idx
+                idx = idx + 1 to i64
+                cur = 0 to i64
+                seen = False
+            else:
+                let d as i64 = (c - 48 to u8) to i64
+                cur = (cur * (10 to i64)) +d
+                seen = True
+            i = i + 1 to usize
+        if seen:
+            if cur <= ref_row:
+                best = idx
+        // tie: reference inside the winning version's own initializer
+        if best > 0 to i64:
+            if self.repl_row_of(rows_csv, best) == ref_row:
+                best = best - 1 to i64
+        return best
+    // Strip the ".rN" suffix sema itself appended. Source identifiers never
+    // contain dots, so a trailing ".r<digits>" is unambiguous.
+    fn repl_base_name(self as ptr[Sema], name as String) as String:
+        if name.len < 4 to usize or name.data == None to ptr[u8]:
+            return name
+        var i as usize = name.len
+        while i > 0 to usize:
+            let c as u8 = deref ((name.data to usize + i - 1 to usize) to ptr[u8])
+            if c >= 48 to u8 and c <= 57 to u8:
+                i = i - 1 to usize
+            else:
+                break
+        if i == name.len:
+            return name
+        if i < 2 to usize:
+            return name
+        if deref ((name.data to usize + i - 1 to usize) to ptr[u8]) == 114 to u8 and deref ((name.data to usize + i - 2 to usize) to ptr[u8]) == 46 to u8:
+            let blen as usize = i - 2 to usize
+            extern fn memcpy(dest as ptr, src as ptr, n as usize) as ptr
+            let buf as ptr[u8] = make[u8](blen + 1 to usize) to ptr[u8]
+            let _cp as ptr = memcpy(buf to ptr, name.data to ptr, blen)
+            deref ((buf to usize + blen) to ptr[u8]) = 0 to u8
+            return String.make(buf to cstr)
+        return name
+    // Rewrite a reference node to the active version of a redefined
+    // top-level symbol. No-op outside REPL sessions and for names with a
+    // single version. Returns 1 when the node name was rewritten.
+    public fn repl_maybe_rewrite(self as ptr[Sema], node as ptr[Node]) as i32:
+        if not sema_repl_mode:
+            return 0
+        if node == None to ptr[Node]:
+            return 0
+        let name as String = node_name(node)
+        if name.data == None to ptr[u8] or name.len == 0 to usize:
+            return 0
+        let base as String = self.repl_base_name(name)
+        if not (deref self).repl_versions.has(base):
+            return 0
+        let rows_csv as String = (deref self).repl_versions[base]
+        if self.repl_version_count(rows_csv) < 2 to i64:
+            return 0
+        let ref_row as i64 = node_span(node).start_row to i64
+        let k as i64 = self.repl_active_version(rows_csv, ref_row)
+        if k == 0 to i64:
+            return 0
+        set_node_name(node, self.repl_make_versioned(base, k))
+        return 1
+
     public fn declare_pass(self as ptr[Sema], node as ptr[Node]):
         if node == None to ptr[Node]:
             return
@@ -1092,11 +1233,42 @@ struct Sema:
             (deref self_ref_pb).current_scope = parent_scope
         elif nt == NodeType.VarDecl:
             let name as String = node_name(node)
-            if (deref (deref self).current_scope).parent == None to ptr[Scope] and (deref (deref self).current_scope).symbols.has(name):
-                self.report_error_node("E0102" to cstr, String.make("duplicate variable declaration" to cstr), node)
+            let at_global as bool = (deref (deref self).current_scope).parent == None to ptr[Scope]
+            extern fn snprintf(str as ptr[u8], size as usize, format as cstr, ...) as i32
+            if at_global and (deref (deref self).current_scope).symbols.has(name):
+                if sema_repl_mode:
+                    // JIT J2: REPL redefinition — keep v0 under the plain
+                    // name (old .so's keep binding to it) and rename this
+                    // decl to name.rN with a versioned symbol; row-aware
+                    // reference resolution picks the right version per
+                    // site. Old code keeps working via ELF interposition.
+                    let rows_csv as String = (deref self).repl_versions[name]
+                    let sb as StringBuilder = StringBuilder.make()
+                    sb.append(rows_csv.data to cstr)
+                    sb.append("," to cstr)
+                    let row as i64 = node_span(node).start_row to i64
+                    let rbuf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                    let rn as i32 = snprintf(rbuf, 31 to usize, "%lld" to cstr, row)
+                    deref ((rbuf to usize + rn) to ptr[u8]) = 0 to u8
+                    sb.append(rbuf to cstr)
+                    (deref self).repl_versions[name] = sb.to_string()
+                    let vidx as i64 = self.repl_version_count((deref self).repl_versions[name]) -1 to i64
+                    let vname as String = self.repl_make_versioned(name, vidx)
+                    set_node_name(node, vname)
+                    let sym as ptr[Symbol] = make_symbol(vname, SymbolKind.Variable, node)
+                    (deref (deref self).current_scope).symbols[vname] = sym
+                else:
+                    self.report_error_node("E0102" to cstr, String.make("duplicate variable declaration" to cstr), node)
             else:
                 let sym as ptr[Symbol] = make_symbol(name, SymbolKind.Variable, node)
                 (deref (deref self).current_scope).symbols[name] = sym
+                if sema_repl_mode and at_global:
+                    if not (deref self).repl_versions.has(name):
+                        let row0 as i64 = node_span(node).start_row to i64
+                        let rbuf0 as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                        let rn0 as i32 = snprintf(rbuf0, 31 to usize, "%lld" to cstr, row0)
+                        deref ((rbuf0 to usize + rn0) to ptr[u8]) = 0 to u8
+                        (deref self).repl_versions[name] = String.make(rbuf0 to cstr)
             if node_left(node) != None to ptr[Node]:
                 self.declare_pass(node_left(node))
         elif nt == NodeType.FunDecl:
@@ -1124,10 +1296,48 @@ struct Sema:
                         (deref self).link_targets.append(String.make("dl" to cstr))
             else:
                 if (deref (deref self).current_scope).symbols.has(name):
-                    self.report_error_node("E0102" to cstr, String.make("duplicate function declaration" to cstr), node)
+                    if sema_repl_mode and (deref (deref self).current_scope).parent == None to ptr[Scope]:
+                        // JIT J2: REPL fn redefinition — same versioned
+                        // symbol scheme as VarDecl (see the comment there).
+                        let f_rows as String = (deref self).repl_versions[name]
+                        let fsb as StringBuilder = StringBuilder.make()
+                        fsb.append(f_rows.data to cstr)
+                        fsb.append("," to cstr)
+                        let f_row as i64 = node_span(node).start_row to i64
+                        let frbuf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                        extern fn snprintf(
+                            str as ptr[u8],
+                            size as usize,
+                            format as cstr,
+                            ...,
+                        ) as i32
+                        let frn as i32 = snprintf(frbuf, 31 to usize, "%lld" to cstr, f_row)
+                        deref ((frbuf to usize + frn) to ptr[u8]) = 0 to u8
+                        fsb.append(frbuf to cstr)
+                        (deref self).repl_versions[name] = fsb.to_string()
+                        let f_vidx as i64 = self.repl_version_count((deref self).repl_versions[name]) -1 to i64
+                        let f_vname as String = self.repl_make_versioned(name, f_vidx)
+                        set_node_name(node, f_vname)
+                        let fsym as ptr[Symbol] = make_symbol(f_vname, SymbolKind.Function, node)
+                        (deref (deref self).current_scope).symbols[f_vname] = fsym
+                    else:
+                        self.report_error_node("E0102" to cstr, String.make("duplicate function declaration" to cstr), node)
                 else:
                     let sym as ptr[Symbol] = make_symbol(name, SymbolKind.Function, node)
                     (deref (deref self).current_scope).symbols[name] = sym
+                    if sema_repl_mode and (deref (deref self).current_scope).parent == None to ptr[Scope]:
+                        if not (deref self).repl_versions.has(name):
+                            let f_row0 as i64 = node_span(node).start_row to i64
+                            let frbuf0 as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                            extern fn snprintf(
+                                str as ptr[u8],
+                                size as usize,
+                                format as cstr,
+                                ...,
+                            ) as i32
+                            let frn0 as i32 = snprintf(frbuf0, 31 to usize, "%lld" to cstr, f_row0)
+                            deref ((frbuf0 to usize + frn0) to ptr[u8]) = 0 to u8
+                            (deref self).repl_versions[name] = String.make(frbuf0 to cstr)
             // Only create child scope and register params if there's a body (non-extern)
             if not node_is_extern(node):
                 let parent_scope as ptr[Scope] = (deref self).current_scope
@@ -1530,11 +1740,15 @@ struct Sema:
             // Allow primitive types used in type intrinsics/casts
             if (n_len == 3 to usize and (strncmp(n_cstr, "i32" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "i64" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "u32" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "u64" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "f32" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "f64" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "ptr" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "i16" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "u16" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "Any" to cstr, 3 to usize) == 0 or strncmp(n_cstr, "i128" to cstr, 4 to usize) == 0)) or (n_len == 2 to usize and (strncmp(n_cstr, "i8" to cstr, 2 to usize) == 0 or strncmp(n_cstr, "u8" to cstr, 2 to usize) == 0)) or (n_len == 4 to usize and (strncmp(n_cstr, "bool" to cstr, 4 to usize) == 0 or strncmp(n_cstr, "cstr" to cstr, 4 to usize) == 0 or strncmp(n_cstr, "void" to cstr, 4 to usize) == 0)) or (n_len == 5 to usize and (strncmp(n_cstr, "usize" to cstr, 5 to usize) == 0 or strncmp(n_cstr, "isize" to cstr, 5 to usize) == 0)):
                 return
-            let resolved as ptr[Symbol] = self.lookup_symbol(name)
+            // JIT J2: rewrite to the active version of a redefined
+            // top-level symbol before resolving (row-aware; no-op for
+            // non-redefined names and outside REPL sessions).
+            let _rw as i32 = self.repl_maybe_rewrite(node)
+            let resolved as ptr[Symbol] = self.lookup_symbol(node_name(node))
             if resolved == None to ptr[Symbol]:
                 self.report_error_node("E0101" to cstr, String.make("undeclared variable" to cstr), node)
             else:
-                self.check_closure_capture(name, resolved)
+                self.check_closure_capture(node_name(node), resolved)
         elif nt == NodeType.BinaryExpr:
             let op as cstr = node_op(node).data to cstr
             if strcmp(op, "." to cstr) == 0:
