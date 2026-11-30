@@ -2898,8 +2898,8 @@ struct LLVMCodegen:
         let h_flt as i32 = self.rt_body_missing("define void @format_llvm_float(" to cstr)
         if h_flt == 1 to i32:
             append_cstr(out, "declare ptr @memcpy(ptr, ptr, i64)\ndeclare i32 @sprintf(ptr, ptr, ...)\n\n")
-            append_cstr(out, "@__nz_flt_zero = private unnamed_addr constant [13 x i8] c\"0.000000e+00\\00\"\n@__nz_flt_hex = private unnamed_addr constant [10 x i8] c\"0x%016llX\\00\"\n")
-            append_cstr(out, "define void @format_llvm_float(double %val, i32 %is_f32, ptr %out_buf) {\nentry:\n  %z = fcmp oeq double %val, 0.000000e+00\n  br i1 %z, label %zero, label %bits\nzero:\n  %c0 = call ptr @memcpy(ptr %out_buf, ptr @__nz_flt_zero, i64 13)\n  ret void\nbits:\n  %is32 = icmp ne i32 %is_f32, 0\n  br i1 %is32, label %narrow, label %wide\nnarrow:\n  %f = fptrunc double %val to float\n  %d = fpext float %f to double\n  %u1 = bitcast double %d to i64\n  br label %emit\nwide:\n  %u2 = bitcast double %val to i64\n  br label %emit\nemit:\n  %u = phi i64 [ %u1, %narrow ], [ %u2, %wide ]\n  %c1 = call i32 (ptr, ...) @sprintf(ptr %out_buf, ptr @__nz_flt_hex, i64 %u)\n  ret void\n}\n\n")
+            append_cstr(out, "@__nz_flt_zero = private unnamed_addr constant [13 x i8] c\"0.000000e+00\\00\"\n@__nz_flt_hexd = private unnamed_addr constant [17 x i8] c\"0123456789ABCDEF\\00\"\n")
+            append_cstr(out, "define void @format_llvm_float(double %val, i32 %is_f32, ptr %out_buf) {\nentry:\n  %n = fptrunc double %val to float\n  %nd = fpext float %n to double\n  %b32 = bitcast double %nd to i64\n  %b64 = bitcast double %val to i64\n  %is32 = icmp ne i32 %is_f32, 0\n  %u0 = select i1 %is32, i64 %b32, i64 %b64\n  store i8 48, ptr %out_buf\n  %p1 = getelementptr i8, ptr %out_buf, i32 1\n  store i8 120, ptr %p1\n  br label %hdr\nhdr:\n  %i = phi i32 [ 0, %entry ], [ %inext, %back ]\n  %u = phi i64 [ %u0, %entry ], [ %unext, %back ]\n  %top = lshr i64 %u, 60\n  %t32 = trunc i64 %top to i32\n  %hp = getelementptr [17 x i8], ptr @__nz_flt_hexd, i32 0, i32 %t32\n  %c = load i8, ptr %hp\n  %pos = add i32 %i, 2\n  %op = getelementptr i8, ptr %out_buf, i32 %pos\n  store i8 %c, ptr %op\n  %unext = shl i64 %u, 4\n  %inext = add i32 %i, 1\n  %more = icmp ult i32 %inext, 16\n  br i1 %more, label %back, label %fin\nback:\n  br label %hdr\nfin:\n  %zp = getelementptr i8, ptr %out_buf, i32 18\n  store i8 0, ptr %zp\n  ret void\n}\n\n")
         // ── python FFI glue (64-bit, use-gated) ──────────────────────────────────────
         // Port of runtime.c's python surface (buffer-owner trio, PEP 3118
         // buffer protocol, embedded-interpreter shims) to program-local IR.
@@ -3053,6 +3053,20 @@ struct LLVMCodegen:
         let h_lstrat as i32 = self.rt_body_missing("define ptr @__nizam_list_str_at(ptr" to cstr)
         let h_page_alloc as i32 = self.rt_body_missing("define ptr @mantiq_page_alloc(" to cstr)
         let h_page_free as i32 = self.rt_body_missing("define void @mantiq_page_free(ptr" to cstr)
+        let h_ast_alloc as i32 = self.rt_body_missing("define ptr @mantiq_ast_alloc(i32" to cstr)
+        let h_ast_reset as i32 = self.rt_body_missing("define void @mantiq_ast_arena_reset(" to cstr)
+        let h_ast_dest as i32 = self.rt_body_missing("define void @mantiq_ast_arena_destroy(" to cstr)
+        if h_ast_alloc == 1 to i32:
+            // make_ast[Struct] lowers to mantiq_ast_alloc on every tier;
+            // without a 32-bit body any wasm32 program using it failed to
+            // link unless it defined its own allocator (the compiler TU
+            // does, which is why stage3 never noticed).
+            append_cstr(out, "declare ptr @calloc(i32, i32)\n")
+            append_cstr(out, "define ptr @mantiq_ast_alloc(i32 %sz) {\nentry:\n  %z = icmp eq i32 %sz, 0\n  %s1 = select i1 %z, i32 1, i32 %sz\n  %p = call ptr @calloc(i32 1, i32 %s1)\n  ret ptr %p\n}\n\n")
+        if h_ast_reset == 1 to i32:
+            append_cstr(out, "define void @mantiq_ast_arena_reset() {\n  ret void\n}\n\n")
+        if h_ast_dest == 1 to i32:
+            append_cstr(out, "define void @mantiq_ast_arena_destroy() {\n  ret void\n}\n\n")
         if h_malloc == 1 to i32 or h_malloc_raw == 1 to i32 or h_realloc == 1 to i32:
             append_cstr(out, "declare ptr @malloc(i32)\ndeclare ptr @realloc(ptr, i32)\ndeclare ptr @memset(ptr, i32, i32)\ndeclare void @abort()\n\n")
         if h_malloc == 1 to i32:
@@ -3243,6 +3257,63 @@ struct LLVMCodegen:
             append_cstr(out, "define i64 @__mantiq_channel_cap(ptr %chan) {\nentry:\n  %cn = icmp eq ptr %chan, null\n  br i1 %cn, label %out, label %chk\nchk:\n  %cpp = getelementptr inbounds i8, ptr %chan, i64 8\n  %c = load i64, ptr %cpp\n  ret i64 %c\nout:\n  ret i64 0\n}\n\n")
         if h32_ch_free == 1 to i32:
             append_cstr(out, "define void @__mantiq_channel_free(ptr %chan) {\nentry:\n  %cn = icmp eq ptr %chan, null\n  br i1 %cn, label %out, label %init\ninit:\n  %kp = getelementptr inbounds i8, ptr %chan, i64 32\n  %k = load i64, ptr %kp\n  %i0 = icmp sgt i64 %k, 0\n  br i1 %i0, label %pre, label %buf\npre:\n  %hp = getelementptr inbounds i8, ptr %chan, i64 16\n  %hd = load i64, ptr %hp\n  %cpp = getelementptr inbounds i8, ptr %chan, i64 8\n  %cap = load i64, ptr %cpp\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %pre ], [ %i2, %next ]\n  %more = icmp slt i64 %i, %k\n  br i1 %more, label %body, label %buf\nbody:\n  %idx0 = add i64 %hd, %i\n  %idx = srem i64 %idx0, %cap\n  %bp = load ptr, ptr %chan\n  %i32t = trunc i64 %idx to i32\n  %loc = getelementptr inbounds ptr, ptr %bp, i32 %i32t\n  %slot = load ptr, ptr %loc\n  %sn = icmp eq ptr %slot, null\n  br i1 %sn, label %next, label %fr\nfr:\n  call void @mantiq_free(ptr %slot)\n  br label %next\nnext:\n  %i2 = add i64 %i, 1\n  br label %loop\nbuf:\n  %bp2 = load ptr, ptr %chan\n  call void @mantiq_free(ptr %bp2)\n  call void @mantiq_free(ptr %chan)\n  br label %out\nout:\n  ret void\n}\n\n")
+        // ── compiler-self surface (slice 44) ─────────────────────────────────────────
+        // The stage3/stage4 wasm builds of the compiler itself
+        // previously resolved these from runtime.c (std/sys pulls
+        // spawn/system references into every module that imports it).
+        // Ported as guarded IR so the wasm link carries zero C runtime.
+        // Target pointer size (products importing compiler modules call
+        // these; default 4 on the 32-bit tier):
+        let h32_set_tps as i32 = self.rt_body_missing("define void @nizam_set_target_ptr_size(" to cstr)
+        let h32_get_tps as i32 = self.rt_body_missing("define i32 @nizam_get_target_ptr_size(" to cstr)
+        if h32_set_tps == 1 to i32 or h32_get_tps == 1 to i32:
+            append_cstr(out, "@__nizam_target_ptr_size = internal global i32 4\n")
+            if h32_set_tps == 1 to i32:
+                append_cstr(out, "define void @nizam_set_target_ptr_size(i32 %sz) {\nentry:\n  store i32 %sz, ptr @__nizam_target_ptr_size\n  ret void\n}\n\n")
+            if h32_get_tps == 1 to i32:
+                append_cstr(out, "define i32 @nizam_get_target_ptr_size() {\nentry:\n  %v = load i32, ptr @__nizam_target_ptr_size\n  ret i32 %v\n}\n\n")
+        // Interning (string copy into fresh calloc'd storage):
+        let h32_intern as i32 = self.rt_body_missing("define ptr @mantiq_intern_string(" to cstr)
+        if h32_intern == 1 to i32:
+            append_cstr(out, "declare ptr @calloc(i32, i32)\n")
+            append_cstr(out, "define ptr @mantiq_intern_string(ptr %s, i32 %len) {\nentry:\n  %ln = icmp sle i32 %len, 0\n  br i1 %ln, label %zlen, label %schk\nschk:\n  %sn = icmp eq ptr %s, null\n  br i1 %sn, label %zlen, label %copy\nzlen:\n  %z = call ptr @calloc(i32 1, i32 1)\n  ret ptr %z\ncopy:\n  %sz32 = add i32 %len, 1\n  %buf = call ptr @calloc(i32 1, i32 %sz32)\n  %mc = call ptr @memcpy(ptr %buf, ptr %s, i32 %len)\n  ret ptr %buf\n}\n\n")
+        // Terminal width: env COLUMNS only on wasm (no ioctl in a
+        // sandbox); clamped to [70,120] like the native tier, default 84.
+        let h32_termw as i32 = self.rt_body_missing("define i32 @nizam_get_terminal_width(" to cstr)
+        if h32_termw == 1 to i32:
+            append_cstr(out, "@__nz_term_cols = private unnamed_addr constant [8 x i8] c\"COLUMNS\\00\"\n")
+            append_cstr(out, "declare ptr @getenv(ptr)\ndeclare i32 @atoi(ptr)\n")
+            append_cstr(out, "define i32 @nizam_get_terminal_width() {\nentry:\n  %env = call ptr @getenv(ptr @__nz_term_cols)\n  %envn = icmp ne ptr %env, null\n  br i1 %envn, label %parse, label %dfl\nparse:\n  %pw = call i32 @atoi(ptr %env)\n  %p20 = icmp sgt i32 %pw, 20\n  br i1 %p20, label %envw, label %dfl\nenvw:\n  %w0 = sub i32 %pw, 4\n  %lo0 = icmp slt i32 %w0, 70\n  %w1 = select i1 %lo0, i32 70, i32 %w0\n  %hi0 = icmp sgt i32 %w1, 120\n  %w2 = select i1 %hi0, i32 120, i32 %w1\n  ret i32 %w2\ndfl:\n  ret i32 84\n}\n\n")
+        // LLVM float formatter (codegen float-literal emission helper);
+        // wasm32 memcpy len is i32:
+        let h32_flt as i32 = self.rt_body_missing("define void @format_llvm_float(" to cstr)
+        if h32_flt == 1 to i32:
+            append_cstr(out, "declare i32 @sprintf(ptr, ptr, ...)\n")
+            append_cstr(out, "@__nz_flt_zero = private unnamed_addr constant [13 x i8] c\"0.000000e+00\\00\"\n@__nz_flt_hexd = private unnamed_addr constant [17 x i8] c\"0123456789ABCDEF\\00\"\n")
+            append_cstr(out, "define void @format_llvm_float(double %val, i32 %is_f32, ptr %out_buf) {\nentry:\n  %n = fptrunc double %val to float\n  %nd = fpext float %n to double\n  %b32 = bitcast double %nd to i64\n  %b64 = bitcast double %val to i64\n  %is32 = icmp ne i32 %is_f32, 0\n  %u0 = select i1 %is32, i64 %b32, i64 %b64\n  store i8 48, ptr %out_buf\n  %p1 = getelementptr i8, ptr %out_buf, i32 1\n  store i8 120, ptr %p1\n  br label %hdr\nhdr:\n  %i = phi i32 [ 0, %entry ], [ %inext, %back ]\n  %u = phi i64 [ %u0, %entry ], [ %unext, %back ]\n  %top = lshr i64 %u, 60\n  %t32 = trunc i64 %top to i32\n  %hp = getelementptr [17 x i8], ptr @__nz_flt_hexd, i32 0, i32 %t32\n  %c = load i8, ptr %hp\n  %pos = add i32 %i, 2\n  %op = getelementptr i8, ptr %out_buf, i32 %pos\n  store i8 %c, ptr %op\n  %unext = shl i64 %u, 4\n  %inext = add i32 %i, 1\n  %more = icmp ult i32 %inext, 16\n  br i1 %more, label %back, label %fin\nback:\n  br label %hdr\nfin:\n  %zp = getelementptr i8, ptr %out_buf, i32 18\n  store i8 0, ptr %zp\n  ret void\n}\n\n")
+        // WASI process-control shims (runtime.c's __wasi__ tier):
+        // system bridges to the node host (env.host_system, status<<8
+        // so std's decode works); fork/exec/pipe is ENOSYS in a wasm
+        // sandbox (stubs return -1 like a real failure).
+        let h32_system as i32 = self.rt_body_missing("define i32 @system(" to cstr)
+        if h32_system == 1 to i32:
+            append_cstr(out, "declare i32 @host_system(ptr) #7777\nattributes #7777 = { \"wasm-import-module\"=\"env\" \"wasm-import-name\"=\"host_system\" }\n")
+            append_cstr(out, "define i32 @system(ptr %cmd) {\nentry:\n  %st = call i32 @host_system(ptr %cmd)\n  %neg = icmp slt i32 %st, 0\n  br i1 %neg, label %raw, label %enc\nraw:\n  ret i32 %st\nenc:\n  %sh = shl i32 %st, 8\n  ret i32 %sh\n}\n\n")
+        let h32_pipe as i32 = self.rt_body_missing("define i32 @pipe(" to cstr)
+        if h32_pipe == 1 to i32:
+            append_cstr(out, "define i32 @pipe(ptr %fds) {\nentry:\n  ret i32 -1\n}\n\n")
+        let h32_fork as i32 = self.rt_body_missing("define i32 @fork(" to cstr)
+        if h32_fork == 1 to i32:
+            append_cstr(out, "define i32 @fork() {\nentry:\n  ret i32 -1\n}\n\n")
+        let h32_dup2 as i32 = self.rt_body_missing("define i32 @dup2(" to cstr)
+        if h32_dup2 == 1 to i32:
+            append_cstr(out, "define i32 @dup2(i32 %oldfd, i32 %newfd) {\nentry:\n  ret i32 -1\n}\n\n")
+        let h32_execvp as i32 = self.rt_body_missing("define i32 @execvp(" to cstr)
+        if h32_execvp == 1 to i32:
+            append_cstr(out, "define i32 @execvp(ptr %file, ptr %argv) {\nentry:\n  ret i32 -1\n}\n\n")
+        let h32_waitpid as i32 = self.rt_body_missing("define i32 @waitpid(" to cstr)
+        if h32_waitpid == 1 to i32:
+            append_cstr(out, "define i32 @waitpid(i32 %pid, ptr %status, i32 %opts) {\nentry:\n  ret i32 -1\n}\n\n")
 
     public fn generate(self as ptr[LLVMCodegen], root as ptr[Node]) as String:
         extern fn nizam_set_target_ptr_size(sz as i32)
@@ -7888,6 +7959,44 @@ struct LLVMCodegen:
                         elem_t = self.resolve_make_elem_type(node)
                     if elem_t != None to ptr[Type]:
                         elem_s = self.type_llvm_byte_size(elem_t)
+                        // Generic-instantiation call rewriting can leave the
+                        // elem type as a phantom Struct whose name embeds the
+                        // real type args ("make_ast[Symbol]"). The mangled
+                        // name never matches a registered struct, so
+                        // resolve_struct_size fell back to 1024 bytes/elem —
+                        // the self-host compiler's dominant memory hog
+                        // (1.2M symbols x 1KB = 1.25GB, native and wasm32
+                        // alike). Extract the bracketed type-args text and
+                        // resolve the size from struct_sizes directly.
+                        let et_nm as String = (deref elem_t).name
+                        if et_nm.data != None to ptr[u8]:
+                            extern fn strchr(s as cstr, c as i32) as cstr
+                            extern fn strlen(s as cstr) as usize
+                            extern fn memcpy(dst as ptr, src as ptr, n as usize) as ptr
+                            let ph_ob as cstr = strchr(et_nm.data to cstr, 91 to i32)
+                            if ph_ob != None to cstr:
+                                let ph_inner as usize = (ph_ob to usize + 1 to usize) to usize
+                                let ph_rest as usize = strlen(ph_ob)
+                                // find the matching ']' from the open bracket
+                                var ph_depth as i32 = 1 to i32
+                                var ph_j as usize = ph_inner
+                                while ph_j < (ph_ob to usize + ph_rest) to usize and ph_depth > 0 to i32:
+                                    let ph_c as u8 = deref (ph_j to ptr[u8])
+                                    if ph_c == 91 to u8:
+                                        ph_depth = ph_depth + 1 to i32
+                                    elif ph_c == 93 to u8:
+                                        ph_depth = ph_depth - 1 to i32
+                                    if ph_depth > 0 to i32:
+                                        ph_j = ph_j + 1 to usize
+                                if ph_depth == 0 to i32 and ph_j > ph_inner:
+                                    let ph_len as usize = ph_j - ph_inner
+                                    let ph_buf as ptr[u8] = make[u8](ph_len + 1 to usize) to ptr[u8]
+                                    let _phm as ptr = memcpy(ph_buf to ptr, ph_inner to ptr, ph_len)
+                                    ph_buf[ph_len] = 0 to u8
+                                    let ph_str as String = String.make(ph_buf to cstr)
+                                    free(ph_buf to ptr)
+                                    if (deref self).struct_sizes.has(ph_str):
+                                        elem_s = (deref self).struct_sizes[ph_str]
                     var count_val as ptr[u8] = "1" to ptr[u8]
                     if args.length() > 0 to i64:
                         let raw_count as ptr[u8] = self.emit_expr(args[0])
