@@ -4065,10 +4065,15 @@ struct LLVMCodegen:
             // snippet's top-level vars are assigned at runtime here —
             // the global definition itself is zeroinit, and in .so-chain
             // mode the store binds (by interposition) to the first
-            // definition of the name, which is this snippet's. Scalars
-            // only; aggregate/String-typed globals keep their zeroinit
-            // limitation. File mode (threshold 0) is untouched.
-            if repl_stmt_min_row > 0 to i64:
+            // definition of the name, which is this snippet's. JIT
+            // self-JIT: gated on repl_mode (NOT min_row > 0) so the
+            // FIRST executing snippet of a fresh session also gets
+            // runtime inits — previously non-constant inits there were
+            // silently dropped (var read back as zeroinit). File mode
+            // (repl_mode False) is untouched. Aggregates work too:
+            // emit_expr returns the whole value register (calls are
+            // `define { ... } @f(...)`), so the same store is valid.
+            if repl_mode:
                 var g_i as i64 = 0 to i64
                 while g_i < count:
                     let gd as ptr[Node] = get_node_decl(ref decls, g_i)
@@ -4082,7 +4087,29 @@ struct LLVMCodegen:
                                 if g_k != NodeType.NumberLiteral and g_k != NodeType.StringLiteral and g_k != NodeType.ColorLiteral and g_k != NodeType.BooleanLiteral:
                                     let g_t as String = (deref self).global_types[g_name]
                                     let gt_c as cstr = g_t.data to cstr
-                                    let is_scalar as bool = strcmp(gt_c, "i32" to cstr) == 0 or strcmp(gt_c, "i64" to cstr) == 0 or strcmp(gt_c, "i8" to cstr) == 0 or strcmp(gt_c, "i1" to cstr) == 0 or strcmp(gt_c, "double" to cstr) == 0 or strcmp(gt_c, "float" to cstr) == 0 or strcmp(gt_c, "ptr" to cstr) == 0 or strcmp(gt_c, "i16" to cstr) == 0
+                                    // JIT self-JIT lift of the slice-43
+                                    // scalars-only limitation: aggregates
+                                    // ({ ptr, i64, i64 } = String, structs)
+                                    // return a whole value register from
+                                    // emit_expr (calls are
+                                    // `define { ... } @f(...)`), so the
+                                    // same runtime store works verbatim —
+                                    // this is what makes String-typed
+                                    // top-level vars usable in REPL
+                                    // self-JIT sessions.
+                                    var is_scalar as bool = strcmp(gt_c, "i32" to cstr) == 0 or strcmp(gt_c, "i64" to cstr) == 0 or strcmp(gt_c, "i8" to cstr) == 0 or strcmp(gt_c, "i1" to cstr) == 0 or strcmp(gt_c, "double" to cstr) == 0 or strcmp(gt_c, "float" to cstr) == 0 or strcmp(gt_c, "ptr" to cstr) == 0 or strcmp(gt_c, "i16" to cstr) == 0
+                                    // JIT self-JIT lift of the slice-43
+                                    // scalars-only limitation: aggregates
+                                    // ({ ptr, i64, i64 } = String, structs)
+                                    // return a whole value register from
+                                    // emit_expr (calls are
+                                    // `define { ... } @f(...)`), so the
+                                    // same runtime store works verbatim —
+                                    // this is what makes String-typed
+                                    // top-level vars usable in REPL
+                                    // self-JIT sessions.
+                                    if not is_scalar:
+                                        is_scalar = is_struct_byval(g_t)
                                     if is_scalar:
                                         set_repl_pending_stmts(1)
                                         let g_reg as ptr[u8] = self.emit_expr(g_init)

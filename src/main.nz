@@ -1921,6 +1921,52 @@ fn start_repl(
                 deref ((sos_buf to usize + sc_got) to ptr[u8]) = 0 to u8
                 sos_len = sc_got
                 repl_prev_sos_cstr = sos_buf to cstr
+    // JIT self-hosting readiness: the REPL compiles snippets under the
+    // pseudo-path "<repl>", which has no directory — so sema's import
+    // resolver (walks up from the file's parent dir) could never find
+    // modules and every `from std.string import ...` failed E0103. Use
+    // <lib_dir>/src/repl.nz instead: the walk-up from there resolves
+    // std/* AND the compiler's own modules, which is what self-JIT
+    // (hot-reloading the compiler inside the JIT) builds on. Falls back
+    // to "<repl>" when the lib dir doesn't resolve.
+    var repl_path as cstr = "<repl>" to cstr
+    // REPL import resolution: snippets compile as the pseudo-path
+    // <anchor>/repl.nz, so sema's import walk-up (checking for
+    // <anchor-dir>/std/string.nz in parent dirs) resolves
+    // `from std.string import ...` against the compiler's own source
+    // tree. Probe order: NIZAM_REPL_SRC_ROOT env (absolute anchor),
+    // then the CWD-relative mantiq/ tree, then compiler_lib_dir().
+    // Probes check for the src DIRECTORY (the walk-up anchor), not a
+    // repl.nz file — the path itself is a pseudo-file.
+    extern fn getenv(name as cstr) as cstr
+    let src_root as cstr = getenv("NIZAM_REPL_SRC_ROOT" to cstr)
+    if src_root != None to cstr:
+        let rs_sb as StringBuilder = StringBuilder.make()
+        rs_sb.append(src_root)
+        rs_sb.append("/src" to cstr)
+        let rs_str as String = rs_sb.to_string()
+        if access(rs_str.data to cstr, 0 to i32) == 0 to i32:
+            let rf_sb as StringBuilder = StringBuilder.make()
+            rf_sb.append(src_root)
+            rf_sb.append("/src/repl.nz" to cstr)
+            let rf_str as String = rf_sb.to_string()
+            repl_path = rf_str.data to cstr
+    if strcmp(repl_path, "<repl>" to cstr) == 0:
+        if access("mantiq/src" to cstr, 0 to i32) == 0 to i32:
+            repl_path = "mantiq/src/repl.nz" to cstr
+    if strcmp(repl_path, "<repl>" to cstr) == 0:
+        let cld as cstr = compiler_lib_dir()
+        if cld != None to cstr:
+            let rps_sb as StringBuilder = StringBuilder.make()
+            rps_sb.append(cld)
+            rps_sb.append("/src" to cstr)
+            let rps_str as String = rps_sb.to_string()
+            if access(rps_str.data to cstr, 0 to i32) == 0 to i32:
+                let rpf_sb as StringBuilder = StringBuilder.make()
+                rpf_sb.append(cld)
+                rpf_sb.append("/src/repl.nz" to cstr)
+                let rpf_str as String = rpf_sb.to_string()
+                repl_path = rpf_str.data to cstr
     while not eof_hit:
         let _pp as i32 = printf("%s> " to cstr, self_name)
         let _ppf as i32 = fflush(None to ptr)
@@ -1977,7 +2023,7 @@ fn start_repl(
             let _so as i32 = sprintf(out_buf, "/tmp/nizam_repl_%d_%d" to cstr, pidv, snip_no)
         var perf as PerfState = perf_init()
         perf.enabled = prof_flag
-        let ok as bool = compile_source(work_buf to cstr, "<repl>" to cstr, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
+        let ok as bool = compile_source(work_buf to cstr, repl_path, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
         if ok:
             if exec_live and get_repl_pending_stmts() == 1 to i32:
                 // hand the .so to the executor, then read its result
@@ -2018,7 +2064,7 @@ fn start_repl(
                     let _so2 as i32 = sprintf(out_buf, "/tmp/nizam_repl_%d_%d" to cstr, pidv, snip_no)
                     repl_soshared = False
                     set_repl_extern_globals(False)
-                    let ok2 as bool = compile_source(work_buf to cstr, "<repl>" to cstr, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
+                    let ok2 as bool = compile_source(work_buf to cstr, repl_path, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
                     if ok2:
                         var nl_f as usize = 0 to usize
                         while nl_f < snip_len:
