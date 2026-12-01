@@ -236,6 +236,51 @@ fixed with `setrlimit(RLIMIT_STACK, RLIM_INFINITY)` before exec.
   remaining `rt_decl_present` scans are per-module runtime-glue checks
   (sqrt/ceil/CPython linkage), not cross-snippet.
 
+#### Self-JIT feasibility proof (`0594729`)
+
+The dogfood for hot reload / hot restart: the compiler's own formatter
+module (`src/fmt.nz`, 69KB, 1606 lines) loaded into the REPL and
+executed through the JIT chain. Enablers landed with this section:
+
+- REPL snippets compile as pseudo-path `<anchor>/repl.nz`, so sema's
+  import walk-up resolves `from std.string import ...` against the
+  compiler's own source tree (`NIZAM_REPL_SRC_ROOT` env, then the
+  CWD-relative `mantiq/` tree, then `compiler_lib_dir()`).
+- Runtime-init lift: aggregates (String, structs) now store whole
+  value registers in the synthetic-main init block (`is_struct_byval`
+  check), and the block is gated on `repl_mode` instead of
+  `repl_stmt_min_row > 0` so the first executing snippet of a fresh
+  session emits non-constant var inits (previously silently dropped —
+  `String.make(...)` inits read back as zeroinit).
+
+Measured (cand gate-approved build, warm):
+
+- `repl --resume <file>` loads the whole 1606-line module verbatim and
+  compiles + executes it in ~6s total (blank-line snippet delimiters
+  fragment fn bodies with internal blank lines; resume-file loading
+  avoids that — use it for whole modules).
+- Hot reload: redefining a top-level fn (sema `.r1` versioning) binds
+  new code to the new version — `greet` redefined from `v+1` to
+  `v+100`, subsequent `greet(5)` returned 105. Version binding is
+  row-based (`repl_active_version`): code written before a
+  redefinition keeps calling the old version.
+- Hot restart: the RSS-recycle exec (`--resume`) reloaded the session
+  mid-demo; executor adopted, global values persisted across cycles.
+- Cross-snippet fn calls work when ordered leaves-first
+  (`dbl`→`quad`, `fwd_b`→`fwd_a`).
+
+Known gaps for Flutter-style UI hot reload (the target use case):
+
+- Forward refs across snippets fail at sema (E0101) — modules must be
+  loaded leaves-first, or lazy cross-module resolution is needed.
+- Whole-session recompilation per snippet (~linear in session size).
+  UI-framework scale wants a per-module `.so` cache keyed by module
+  hash so only changed modules recompile.
+- Struct-layout changes are hot-restart, not hot-reload (by-value
+  aggregate ABI).
+- Fn-pointer/indirect calls bind at the first load; a redefined fn
+  reached only through a stored pointer keeps the old body.
+
 ### J3 — Research tiering (paper-track, see research doc)
 
 Hot-function tiering and checked fast paths for `Any` unboxing (F9): the
