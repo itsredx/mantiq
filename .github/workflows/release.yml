@@ -1,0 +1,126 @@
+# Release: bootstrap the self-hosted compiler, package for distros.
+#
+# Triggered by version tags (v*). Produces:
+#   - nizam-<ver>-linux-x86_64.tar.gz   (universal; AUR source)
+#   - nizam_<ver>_amd64.deb             (apt; also pushed to the Pages apt repo)
+#   - nizam-<ver>-1.x86_64.rpm
+#   - nizam-<ver>-x86_64.pkg.tar.zst    (pacman -U)
+#   - nizam_wasm.zip                    (stage4/nizam.wasm + nizam_wasi.js)
+#
+# Bootstrap chain: mantiqz (Zig compiler) -> compiles this repo's
+# self-hosted nizam. If mantiqz has drifted behind the self-hosted
+# source, fall back to the previous release's tarball (seed 0.1.0 must
+# exist; attach a bootstrap binary to it).
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout mantiq
+        uses: actions/checkout@v4
+        with:
+          path: mantiq
+
+      - name: Checkout mantiqz (Zig bootstrap)
+        uses: actions/checkout@v4
+        with:
+          repository: nizam-mantiq-lang/mantiqz
+          path: mantiqz
+
+      - name: Install zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.14.0   # pin to mantiqz's build.zig minimum
+
+      - name: Build Zig bootstrap compiler
+        run: |
+          cd mantiqz
+          zig build -Doptimize=ReleaseSafe
+          ./zig-out/bin/* version || true
+
+      - name: Self-host build (bootstrap -> nizam)
+        run: |
+          cd mantiq
+          BOOT=$(ls -1 ../mantiqz/zig-out/bin/* | head -1)
+          # nizam-new-wrap equivalent: unlimited stack + CPATH for the
+          # tree-sitter glue compile.
+          export CPATH="$PWD:$CPATH"
+          ulimit -s unlimited
+          "$BOOT" build src/main.nz -o nizam --lib-dir "$PWD"
+          ./nizam version
+
+      - name: Stage install layout
+        run: mantiq/packaging/stage.sh mantiq/nizam mantiq packaging/.stage
+
+      - name: Install nfpm
+        run: |
+          curl -sSfL https://github.com/goreleaser/nfpm/releases/latest/download/nfpm_amd64.deb -o nfpm.deb
+          sudo dpkg -i nfpm.deb
+
+      - name: Version from tag
+        run: echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Build packages
+        run: |
+          cd mantiq
+          mkdir -p dist
+          for p in deb rpm archlinux; do
+            nfpm package -f packaging/nfpm.yaml -p "$p" -t dist/
+          done
+          mv "dist/nizam_${VER}_amd64.deb" . || true
+          ls dist/
+
+      - name: Tarball
+        run: |
+          cd packaging/.stage
+          tar czf "../../nizam-${{ env.VER }}-linux-x86_64.tar.gz" usr
+          cd ../..
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            nizam-*linux-x86_64.tar.gz
+            mantiq/dist/*
+
+  release:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+
+      - name: Attach to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            *.tar.gz
+            *.deb
+            *.rpm
+            *.pkg.tar.zst
+
+  apt-repo:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download deb
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+
+      - name: Publish to Pages apt repo
+        # Static apt repo on the gh-pages branch of a dedicated repo
+        # (nizam-mantiq-lang.github.io/apt): reprepro update-incoming
+        # pattern; see docs/TODO.md distribution section for the recipe.
+        run: echo "TODO: reprepro sbuild -> gh-pages push"

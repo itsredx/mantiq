@@ -5,6 +5,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 export LD_LIBRARY_PATH="${ROOT_DIR}:${LD_LIBRARY_PATH}"
+# Deep compiler recursion on the biggest test files overflows an 8MB
+# stack (segfault in test_codegen/test_param_block/test_quantum_dce);
+# the gate and nizam-new-wrap both run with unlimited stack — mirror.
+ulimit -s unlimited 2>/dev/null || true
+# The link phase compiles lib-dir tree_sitter_helper.c, which needs
+# tree_sitter/api.h. nizam-new-wrap exports this for interactive runs;
+# mirror it here so fresh (uncached) suite links work standalone.
+if [ -d "${MANTIQ_INCLUDE_DIR:-$HOME/.local/lib/mantiq/include}" ]; then
+    export CPATH="${MANTIQ_INCLUDE_DIR:-$HOME/.local/lib/mantiq/include}${CPATH:+:${CPATH}}"
+fi
 NIZAM="${ROOT_DIR}/nizam"
 
 echo "============================================================"

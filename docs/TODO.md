@@ -56,20 +56,21 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
 
 ## 3. Distribution prerequisites (before apt/pacman packages)
 
-- [ ] **Installed-`std` fallback in import resolution**: sema's
-  `from std.x import ...` walk-up only probes project-local `std/`
-  dirs. For distro installs (`/usr/lib/mantiq/std`) it must fall back
-  to `<compiler_lib_dir()>/std` (and honor a `NIZAM_STD_PATH` env).
-  Without this, every user project needs a vendored `std/` copy —
-  packaging blocked on this.
-- [ ] **`runtime.c` in the lib dir probe**: `compiler_lib_dir()` probes
-  require `runtime.c` alongside `tree_sitter_helper.c` +
-  `libtree-sitter-mantiq.so`, but native builds no longer link
-  `runtime.c` (Milestone D). The probe should stop requiring it (or the
-  package should keep shipping it as glue for user programs — decide
-  which semantics are intended).
-- [ ] **Version stamping**: confirm `nizam version` reports the package
-  version; wire a build-time version define for release builds.
+- [x] **Installed-`std` fallback in import resolution** (DONE 2026-12-02):
+  sema now falls back to `NIZAM_STD_PATH` env, then
+  `<compiler_lib_dir()>` (the root containing `std/`, e.g.
+  `/usr/lib/mantiq`) when no project-local `std/` is found. Verified:
+  compiles + runs from a neutral dir against a fake install
+  (`~/.local/lib/mantiq`), both env and lib-dir paths.
+- [x] **`runtime.c` dropped from the lib-dir probe** (DONE 2026-12-02):
+  Milestone D removed runtime.c from the repo but every
+  `compiler_lib_dir()` probe still required it — all probes failed
+  (packaging blocker). Now keys on `tree_sitter_helper.c` +
+  `libtree-sitter-mantiq.so`; packages ship a precompiled
+  `tree_sitter_helper.o` (link prefers it; no tree-sitter headers
+  needed at user compile time).
+- [ ] **`nizam version` stamping**: `version` reports v0.1.0; wire a
+  build-time version define so release builds stamp automatically.
 
 ---
 

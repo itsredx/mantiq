@@ -835,6 +835,34 @@ struct Sema:
                                     path_buf_new[path_len] = 0 to u8
                                     resolved_path = String(data = path_buf_new, len = path_len, capacity = path_len + 1 to usize)
                             free(probe_buf to ptr)
+        // Distribution fallback: probe the INSTALLED stdlib when no
+        // project-local std/ exists. Distro packages install std/ under
+        // the lib dir (e.g. /usr/lib/mantiq/std), which no walk-up
+        // from a user's project can reach. Root probe order:
+        // NIZAM_STD_PATH env (explicit override), then
+        // compiler_lib_dir(). path_buf already carries the "std/…"
+        // prefix (target "std.string" → "std/string"), so the root is
+        // the LIB DIR itself, not a std/ subdir. Project-local std/
+        // always wins because the probes and walk-up above run first.
+        if content.len == 0 to usize:
+            extern fn getenv(name as cstr) as cstr
+            extern fn compiler_lib_dir() as cstr
+            var std_root as cstr = getenv("NIZAM_STD_PATH" to cstr)
+            if std_root == None to cstr:
+                std_root = compiler_lib_dir()
+            if std_root != None to cstr:
+                let fsb as StringBuilder = StringBuilder.make()
+                fsb.append(std_root)
+                fsb.append("/" to cstr)
+                fsb.append(path_buf to cstr)
+                fsb.append(".nz" to cstr)
+                let fpath as String = fsb.to_string()
+                let f_content as String = read_file_to_str(fpath.data to cstr)
+                if f_content.len > 0 to usize:
+                    content = f_content
+                    resolved_path = fpath
+                else:
+                    fpath.deinit()
 
         extern fn free(p as ptr)
         free(path_buf to ptr)

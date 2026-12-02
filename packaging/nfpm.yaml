@@ -1,0 +1,28 @@
+# nfpm config: one file -> .deb / .rpm / Arch .pkg.tar.zst / .apk
+#   packaging/stage.sh <bin> <repo-root> packaging/.stage
+#   nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+name: nizam
+arch: amd64
+platform: linux
+version: "0.1.0"
+section: devel
+priority: optional
+maintainer: "nizam-mantiq-lang <noreply@github.com>"
+description: |-
+  Nizam / Mantiq self-hosted compiler.
+  Compiles .nz/.mq sources to native ELF (via clang/gcc) and wasm32.
+  Includes the installed stdlib under /usr/lib/mantiq/std.
+homepage: "https://github.com/nizam-mantiq-lang/mantiq"
+license: MIT
+
+# The link step shells out to a C compiler.
+# deb: clang | gcc; rpm/arch: equivalents resolved by the packager.
+depends:
+  - clang | gcc
+
+# Files staged by packaging/stage.sh (run before nfpm).
+contents:
+  - src: packaging/.stage/usr/bin/nizam
+    dst: /usr/bin/nizam
+  - src: packaging/.stage/usr/lib/mantiq/
+    dst: /usr/lib/mantiq/
