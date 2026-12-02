@@ -123,4 +123,4 @@ jobs:
         # Static apt repo on the gh-pages branch of a dedicated repo
         # (nizam-mantiq-lang.github.io/apt): reprepro update-incoming
         # pattern; see docs/TODO.md distribution section for the recipe.
-        run: echo "TODO: reprepro sbuild -> gh-pages push"
+        run: echo "placeholder for reprepro gh-pages push"
