@@ -36,9 +36,11 @@ jobs:
 
       - name: Install zig (link step uses `zig cc`; clang 14 on the
           runner rejects opaque-pointer IR)
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.14.1
+        run: |
+          curl -sSfL https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz -o /tmp/zig.tar.xz
+          tar xf /tmp/zig.tar.xz -C /opt
+          echo "/opt/zig-x86_64-linux-0.14.1" >> "$GITHUB_PATH"
+          zig version
 
       - name: Self-host build (seed -> nizam)
         run: |
