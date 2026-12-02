@@ -66,8 +66,9 @@ jobs:
 
       - name: Install nfpm
         run: |
-          curl -sSfL https://github.com/goreleaser/nfpm/releases/latest/download/nfpm_amd64.deb -o nfpm.deb
+          curl -sSfL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_amd64.deb -o nfpm.deb
           sudo dpkg -i nfpm.deb
+          nfpm --version
 
       - name: Build packages
         run: |
