@@ -16,9 +16,18 @@ homepage: "https://github.com/nizam-mantiq-lang/mantiq"
 license: MIT
 
 # The link step shells out to a C compiler.
-# deb: clang | gcc; rpm/arch: equivalents resolved by the packager.
+# deb supports alternative deps ("clang | gcc"); rpm/archlinux do not,
+# so they get concrete deps via overrides below.
 depends:
   - clang | gcc
+
+overrides:
+  rpm:
+    depends:
+      - gcc
+  archlinux:
+    depends:
+      - gcc
 
 # Files staged by packaging/stage.sh (run before nfpm).
 contents:
