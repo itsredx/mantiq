@@ -8,6 +8,16 @@ ordered by impact. Landed items move to the bottom changelog.
 These produce misleading errors or invalid IR instead of clean
 diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
 
+- [ ] **wasm32 List[i64] runtime reads are wrong** (found 2026-12-02 by
+  the new stage4 canary, pre-existing — old compiler emits the same):
+  `/tmp/opencode/canary.nz` — `xs.length()` in a `while` condition
+  yields 0 (loop never runs) and `xs[5] + xs[0]` yields 147 (native:
+  49). Appends work; reads don't. Suspect wasm32 pointer-size math in
+  List element addressing (8- vs 12-byte stride or usize truncation).
+  Native target is correct. NOTE: suite's wasm checks are
+  compile-only (`svc_test.nz`); nothing executes wasm List reads in
+  CI — the canary should run in the release workflow.
+
 - [ ] **Fn-type param mismatch not checked at sema** (p33c): passing a
   non-fn value for a `fn(...) as ...` parameter (e.g.
   `apply_op(14, 21)` where the param is `fn(i32) as i32`) compiles to
