@@ -5,12 +5,10 @@
 #   - nizam_<ver>_amd64.deb             (apt; also pushed to the Pages apt repo)
 #   - nizam-<ver>-1.x86_64.rpm
 #   - nizam-<ver>-x86_64.pkg.tar.zst    (pacman -U)
-#   - nizam_wasm.zip                    (stage4/nizam.wasm + nizam_wasi.js)
 #
-# Bootstrap chain: mantiqz (Zig compiler) -> compiles this repo's
-# self-hosted nizam. If mantiqz has drifted behind the self-hosted
-# source, fall back to the previous release's tarball (seed 0.1.0 must
-# exist; attach a bootstrap binary to it).
+# Bootstrap chain: the committed seed binary (bootstrap/nizam-linux-x86_64)
+# compiles the tagged source; the fresh build is committed back as the
+# next seed. Self-hosting bootstrap without any external toolchain.
 name: release
 on:
   push:
@@ -18,7 +16,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
 
 jobs:
   build-linux:
@@ -26,35 +23,17 @@ jobs:
     steps:
       - name: Checkout mantiq
         uses: actions/checkout@v4
-        with:
-          path: mantiq
 
-      - name: Checkout mantiqz (Zig bootstrap)
-        uses: actions/checkout@v4
-        with:
-          repository: nizam-mantiq-lang/mantiqz
-          path: mantiqz
+      - name: Version from tag
+        run: echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - name: Install zig
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.14.0   # pin to mantiqz's build.zig minimum
-
-      - name: Build Zig bootstrap compiler
-        run: |
-          cd mantiqz
-          zig build -Doptimize=ReleaseSafe
-          ./zig-out/bin/* version || true
-
-      - name: Self-host build (bootstrap -> nizam)
+      - name: Self-host build (seed -> nizam)
         run: |
           cd mantiq
-          BOOT=$(ls -1 ../mantiqz/zig-out/bin/* | head -1)
-          # nizam-new-wrap equivalent: unlimited stack + CPATH for the
-          # tree-sitter glue compile.
           export CPATH="$PWD:$CPATH"
           ulimit -s unlimited
-          "$BOOT" build src/main.nz -o nizam --lib-dir "$PWD"
+          chmod +x bootstrap/nizam-linux-x86_64
+          ./bootstrap/nizam-linux-x86_64 build src/main.nz -o nizam --lib-dir "$PWD"
           ./nizam version
 
       - name: Stage install layout
@@ -65,9 +44,6 @@ jobs:
           curl -sSfL https://github.com/goreleaser/nfpm/releases/latest/download/nfpm_amd64.deb -o nfpm.deb
           sudo dpkg -i nfpm.deb
 
-      - name: Version from tag
-        run: echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
       - name: Build packages
         run: |
           cd mantiq
@@ -75,7 +51,6 @@ jobs:
           for p in deb rpm archlinux; do
             nfpm package -f packaging/nfpm.yaml -p "$p" -t dist/
           done
-          mv "dist/nizam_${VER}_amd64.deb" . || true
           ls dist/
 
       - name: Tarball
@@ -109,6 +84,39 @@ jobs:
             *.deb
             *.rpm
             *.pkg.tar.zst
+
+  seed-update:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download fresh build
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: artifacts
+
+      - name: Extract nizam from tarball
+        run: |
+          mkdir -p stage
+          tar xzf artifacts/nizam-*-linux-x86_64.tar.gz -C stage
+          chmod +x stage/usr/bin/nizam
+          ./stage/usr/bin/nizam version
+
+      - name: Commit next seed
+        run: |
+          cp stage/usr/bin/nizam bootstrap/nizam-linux-x86_64
+          git config user.name "nizam-release-bot"
+          git config user.email "noreply@github.com"
+          git add bootstrap/nizam-linux-x86_64
+          if git diff --cached --quiet; then
+            echo "seed unchanged"
+          else
+            git commit -m "bootstrap: seed from ${{ github.ref_name }}"
+            git push
+          fi
 
   apt-repo:
     needs: build-linux
