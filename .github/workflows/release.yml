@@ -136,9 +136,21 @@ jobs:
       - name: Extract nizam from tarball
         run: |
           mkdir -p stage
-          tar xzf artifacts/nizam-*-linux-x86_64.tar.gz -C stage
-          chmod +x stage/usr/bin/nizam
-          ./stage/usr/bin/nizam version
+          {
+            echo "--- artifacts:"; ls -la artifacts/ || true
+            echo "--- extract:"
+            tar xzf artifacts/nizam-*-linux-x86_64.tar.gz -C stage
+            echo "--- stage:"; ls -laR stage || true
+            ./stage/usr/bin/nizam version
+          } > extract_out.log 2>&1 || true
+          if ! ./stage/usr/bin/nizam version 2>/dev/null; then
+            git config user.name "ci-debug"
+            git config user.email "noreply@github.com"
+            git add extract_out.log 2>/dev/null || true
+            git commit -m "ci-debug: seed-update extract log" 2>/dev/null || true
+            git push -f origin "HEAD:refs/heads/ci-debug-log" 2>/dev/null || true
+            exit 40
+          fi
 
       - name: Commit next seed
         run: |
