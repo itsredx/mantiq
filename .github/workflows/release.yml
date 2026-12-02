@@ -62,7 +62,7 @@ jobs:
           patchelf --print-rpath nizam
 
       - name: Stage install layout
-        run: mantiq/packaging/stage.sh mantiq/nizam mantiq packaging/.stage
+        run: mantiq/packaging/stage.sh mantiq/nizam mantiq mantiq/packaging/.stage
 
       - name: Install nfpm
         run: |
