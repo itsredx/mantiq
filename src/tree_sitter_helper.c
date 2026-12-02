@@ -87,13 +87,20 @@ __attribute__((weak)) void set_compiler_lib_dir(const char* dir) {
 __attribute__((weak)) const char* compiler_lib_dir(void) {
     if (g_lib_dir_override[0]) return g_lib_dir_override;
 #if defined(__wasi__)
-    if (access("mantiq/runtime.c", 0) == 0) return "mantiq";
-    if (access("runtime.c", 0) == 0) return ".";
-    if (access("../mantiq/runtime.c", 0) == 0) return "../mantiq";
+    // Milestone D: runtime.c is gone from the repo; probe on files
+    // that still exist (link-time glue + parse lib).
+    if (access("mantiq/tree_sitter_helper.c", 0) == 0) return "mantiq";
+    if (access("tree_sitter_helper.c", 0) == 0) return ".";
+    if (access("../mantiq/tree_sitter_helper.c", 0) == 0) return "../mantiq";
     return ".";
 #elif !defined(_WIN32)
     static char buf[PATH_MAX];
     char test[PATH_MAX];
+
+    // Probe condition per candidate dir: tree_sitter_helper.c (link
+    // glue) + libtree-sitter-mantiq.so (parse lib). runtime.c is no
+    // longer required — Milestone D removed it from the repo, and
+    // requiring it here made every probe fail (packaging blocker).
 
     // 1. Check directory of executable (/proc/self/exe)
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
@@ -106,23 +113,6 @@ __attribute__((weak)) const char* compiler_lib_dir(void) {
             } else {
                 *slash = '\0';
             }
-            snprintf(test, sizeof(test), "%s/runtime.c", buf);
-            if (access(test, R_OK) == 0) {
-                snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
-                if (access(test, R_OK) == 0) {
-                    snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
-                    if (access(test, R_OK) == 0) return buf;
-                }
-            }
-        }
-    }
-
-    // 2. Check user local library: ~/.local/lib/mantiq
-    const char* home = getenv("HOME");
-    if (home) {
-        snprintf(buf, sizeof(buf), "%s/.local/lib/mantiq", home);
-        snprintf(test, sizeof(test), "%s/runtime.c", buf);
-        if (access(test, R_OK) == 0) {
             snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
             if (access(test, R_OK) == 0) {
                 snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
@@ -131,10 +121,10 @@ __attribute__((weak)) const char* compiler_lib_dir(void) {
         }
     }
 
-    // 3. Check system wide: /usr/local/lib/mantiq
-    snprintf(buf, sizeof(buf), "/usr/local/lib/mantiq");
-    snprintf(test, sizeof(test), "%s/runtime.c", buf);
-    if (access(test, R_OK) == 0) {
+    // 2. Check user local library: ~/.local/lib/mantiq
+    const char* home = getenv("HOME");
+    if (home) {
+        snprintf(buf, sizeof(buf), "%s/.local/lib/mantiq", home);
         snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
         if (access(test, R_OK) == 0) {
             snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
@@ -142,15 +132,20 @@ __attribute__((weak)) const char* compiler_lib_dir(void) {
         }
     }
 
+    // 3. Check system wide: /usr/local/lib/mantiq
+    snprintf(buf, sizeof(buf), "/usr/local/lib/mantiq");
+    snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
+    if (access(test, R_OK) == 0) {
+        snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
+        if (access(test, R_OK) == 0) return buf;
+    }
+
     // 4. Check system wide: /usr/lib/mantiq
     snprintf(buf, sizeof(buf), "/usr/lib/mantiq");
-    snprintf(test, sizeof(test), "%s/runtime.c", buf);
+    snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
     if (access(test, R_OK) == 0) {
-        snprintf(test, sizeof(test), "%s/tree_sitter_helper.c", buf);
-        if (access(test, R_OK) == 0) {
-            snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
-            if (access(test, R_OK) == 0) return buf;
-        }
+        snprintf(test, sizeof(test), "%s/libtree-sitter-mantiq.so", buf);
+        if (access(test, R_OK) == 0) return buf;
     }
 
     return NULL;
@@ -164,20 +159,20 @@ __attribute__((weak)) const char* compiler_lib_dir(void) {
         if (!slash) slash = strrchr(buf, '/');
         if (slash != NULL) {
             *slash = '\0';
-            snprintf(test, sizeof(test), "%s\\runtime.c", buf);
+            snprintf(test, sizeof(test), "%s\\tree_sitter_helper.c", buf);
             if (_access(test, 4) == 0) return buf;
         }
     }
     const char* localapp = getenv("LOCALAPPDATA");
     if (localapp) {
         snprintf(buf, sizeof(buf), "%s\\mantiq", localapp);
-        snprintf(test, sizeof(test), "%s\\runtime.c", buf);
+        snprintf(test, sizeof(test), "%s\\tree_sitter_helper.c", buf);
         if (_access(test, 4) == 0) return buf;
     }
     const char* progfiles = getenv("ProgramFiles");
     if (progfiles) {
         snprintf(buf, sizeof(buf), "%s\\mantiq", progfiles);
-        snprintf(test, sizeof(test), "%s\\runtime.c", buf);
+        snprintf(test, sizeof(test), "%s\\tree_sitter_helper.c", buf);
         if (_access(test, 4) == 0) return buf;
     }
     return NULL;
