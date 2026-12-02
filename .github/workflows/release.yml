@@ -52,6 +52,22 @@ jobs:
           export CPATH="$PWD/vendor:$PWD:$CPATH"
           export LD_LIBRARY_PATH="$PWD:${LD_LIBRARY_PATH:-}"
           ulimit -s unlimited 2>/dev/null || ulimit -s 65535 2>/dev/null || true
+          # zig cc with a native target defaults to -mcpu=native: the
+          # built compiler would carry the runner's CPU features (AVX2
+          # -> SIGILL on older hosts). Force a cross target -> baseline
+          # x86-64, glibc 2.17.
+          mkdir -p zigshim
+          cat > zigshim/zig <<'SHIM'
+          #!/bin/sh
+          REAL=/opt/zig-x86_64-linux-0.14.1/zig
+          if [ "$1" = "cc" ]; then
+            shift
+            exec "$REAL" cc -target x86_64-linux-gnu.2.17 "$@"
+          fi
+          exec "$REAL" "$@"
+          SHIM
+          chmod +x zigshim/zig
+          export PATH="$PWD/zigshim:$PATH"
           chmod +x bootstrap/nizam-linux-x86_64
           ./bootstrap/nizam-linux-x86_64 build src/main.nz -o nizam --lib-dir "$PWD"
           ./nizam version
