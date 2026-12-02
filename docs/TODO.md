@@ -18,6 +18,17 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   compile-only (`svc_test.nz`); nothing executes wasm List reads in
   CI — the canary should run in the release workflow.
 
+- [ ] **Native link: `|| clang` fallback has shifted arguments** (found
+  2026-12-02 in the release CI): the last element of the link chain
+  (main.nz ~1263) feeds clang misaligned args — output file treated as
+  input (`clang: error: no such file or directory: 'nizam'`,
+  `' -ltree-sitter-mantiq'` as a filename). Masked whenever `zig cc`
+  (first choice) is present, which is why local builds never hit it.
+  Also: clang <15 cannot consume the emitted `.ll` at all (`ptr`
+  opaque-pointer types rejected; clang 14 on ubuntu-22.04 fails with
+  `expected type`) — the release workflow installs zig 0.14.1 for the
+  link. gcc cannot read `.ll` either.
+
 - [ ] **Fn-type param mismatch not checked at sema** (p33c): passing a
   non-fn value for a `fn(...) as ...` parameter (e.g.
   `apply_op(14, 21)` where the param is `fn(i32) as i32`) compiles to

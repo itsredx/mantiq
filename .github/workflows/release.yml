@@ -34,6 +34,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq patchelf
 
+      - name: Install zig (link step uses `zig cc`; clang 14 on the
+          runner rejects opaque-pointer IR)
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.14.1
+
       - name: Self-host build (seed -> nizam)
         run: |
           cd mantiq || exit 10
@@ -44,37 +50,12 @@ jobs:
           export LD_LIBRARY_PATH="$PWD:${LD_LIBRARY_PATH:-}"
           ulimit -s unlimited 2>/dev/null || ulimit -s 65535 2>/dev/null || true
           chmod +x bootstrap/nizam-linux-x86_64
-          # Exit-code bisect (CI logs are not readable unauthenticated):
-          #   20 = seed cannot run on the runner (loader/toolchain)
-          #   50+rc = seed self-host compile failed with its own rc
-          #   21 = freshly built nizam does not run
-          #   22 = patchelf failed
-          ./bootstrap/nizam-linux-x86_64 version || exit 20
-          rc=0
-          ./bootstrap/nizam-linux-x86_64 build src/main.nz -o nizam --lib-dir "$PWD" > build_ci.log 2>&1 || rc=$?
-          if [ "$rc" -ne 0 ]; then
-            # Logs are not readable unauthenticated; ship the tail to a
-            # debug branch so the failure text is fetchable via raw URL.
-            sed 's/\x1b\[[0-9;]*m//g' build_ci.log | tail -300 > ci_debug.log
-            git config user.name "ci-debug"
-            git config user.email "noreply@github.com"
-            git add ci_debug.log 2>/dev/null || true
-            git commit -m "ci-debug: seed build log" 2>/dev/null || true
-            git push -f origin "HEAD:refs/heads/ci-debug-log" 2>/dev/null || true
-            clean=$(sed 's/\x1b\[[0-9;]*m//g' build_ci.log)
-            echo "$clean" | grep -q "cannot find module" && exit 60
-            echo "$clean" | grep -q "undefined" && exit 61
-            echo "$clean" | grep -q "clang: error" && exit 66
-            echo "$clean" | grep -qE "(gcc|cc): error" && exit 62
-            echo "$clean" | grep -q "error:" && exit 63
-            echo "$clean" | grep -q "Error" && exit 64
-            exit 65
-          fi
-          ./nizam version || exit 21
+          ./bootstrap/nizam-linux-x86_64 build src/main.nz -o nizam --lib-dir "$PWD"
+          ./nizam version
           # The link bakes the runner's absolute lib dir as rpath; replace
           # with $ORIGIN-relative paths so the packaged binary finds the
           # parse lib at /usr/lib/mantiq (and in CI, next to itself).
-          patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq' nizam || exit 22
+          patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq' nizam
           patchelf --print-rpath nizam
 
       - name: Stage install layout
