@@ -26,7 +26,7 @@ cp "$BIN" "$STAGE/usr/bin/nizam"
 # from the local install or the cargo registry checkout.
 if [ ! -f "$ROOT/tree_sitter_helper.o" ]; then
     TS_INC=""
-    for d in "$HOME/.local/lib/mantiq/include" /usr/local/lib/mantiq/include /usr/include; do
+    for d in "$ROOT/vendor" "$HOME/.local/lib/mantiq/include" /usr/local/lib/mantiq/include /usr/include; do
         if [ -f "$d/tree_sitter/api.h" ]; then TS_INC="$d"; break; fi
     done
     if [ -z "$TS_INC" ]; then

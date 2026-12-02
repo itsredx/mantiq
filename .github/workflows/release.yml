@@ -30,7 +30,12 @@ jobs:
       - name: Self-host build (seed -> nizam)
         run: |
           cd mantiq
-          export CPATH="$PWD:$CPATH"
+          # libtree-sitter-mantiq.so is gitignored; the seed's rpath and
+          # the -L flag both expect it in the repo root.
+          cp bootstrap/libtree-sitter-mantiq.so .
+          # tree_sitter/api.h lives in vendor/ (for tree_sitter_helper.c
+          # compiled at link time and by stage.sh).
+          export CPATH="$PWD/vendor:$PWD:$CPATH"
           ulimit -s unlimited
           chmod +x bootstrap/nizam-linux-x86_64
           ./bootstrap/nizam-linux-x86_64 build src/main.nz -o nizam --lib-dir "$PWD"
