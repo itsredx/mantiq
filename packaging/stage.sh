@@ -53,4 +53,10 @@ done
 # project-local std/ is found (NIZAM_STD_PATH overrides both).
 cp -r "$ROOT/std" "$STAGE/usr/lib/mantiq/std"
 
+# License file ships in the tarball (usr/share/licenses/nizam/).
+if [ -f "$ROOT/LICENSE" ]; then
+    mkdir -p "$STAGE/usr/share/licenses/nizam"
+    cp "$ROOT/LICENSE" "$STAGE/usr/share/licenses/nizam/LICENSE"
+fi
+
 echo "staged: $(du -sh "$STAGE" | cut -f1) in $STAGE"
