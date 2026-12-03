@@ -122,11 +122,18 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
   - `patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq'` after build
 - [ ] **AUR `nizam`/`nizam-bin` PKGBUILD** (one-time AUR push; uses the
   release tarball as source)
-- [ ] **apt repo**: the workflow's apt-repo job is still a placeholder;
-  needs a reprepro/dpkg-scanpackages -> gh-pages recipe
-- [ ] **canary in the release workflow**: run the stage4 wasm canary +
-  the native canary on the built binaries so the wasm32 List bug is
-  caught by CI
+- [x] **apt repo recipe** (DONE 2026-12-03): workflow job builds
+  pool/ + dists/stable (dpkg-scanpackages + apt-ftparchive Release)
+  and pushes to the gh-pages branch (peaceiris action). Package
+  metadata verified on the branch. Users:
+  `deb [trusted=yes arch=amd64] https://nizam-mantiq-lang.github.io/mantiq stable main`
+  NOTE: **GitHub Pages serving needs enabling once, by a repo admin**:
+  Settings -> Pages -> Source "Deploy from a branch" -> gh-pages /root.
+  Until then the URL 404s. Unsigned repo — add a GPG secret later.
+- [x] **canaries in the release workflow** (DONE 2026-12-03, green):
+  `probes/canary.nz` — native run hard-gated to the exact expected
+  output (`canary: r1=89 r2=147 v=49 s=hello sb=10`); wasm32 leg
+  build-gated + wasmtime run advisory until the List bug is fixed.
 
 ---
 
