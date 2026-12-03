@@ -77,6 +77,36 @@ jobs:
           patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq' nizam
           patchelf --print-rpath nizam
 
+      - name: Canary (native must pass)
+        run: |
+          cd mantiq
+          export CPATH="$PWD/vendor:$PWD:$CPATH"
+          export LD_LIBRARY_PATH="$PWD:${LD_LIBRARY_PATH:-}"
+          ulimit -s unlimited 2>/dev/null || ulimit -s 65535 2>/dev/null || true
+          ./nizam build probes/canary.nz -o canary --lib-dir "$PWD"
+          out=$(./canary)
+          echo "$out"
+          expected="canary: r1=89 r2=147 v=49 s=hello sb=10"
+          if [ "$out" != "$expected" ]; then
+            echo "::error::native canary mismatch: got [$out] want [$expected]"
+            exit 1
+          fi
+
+      - name: Canary (wasm32 build; run is advisory)
+        run: |
+          cd mantiq
+          export CPATH="$PWD/vendor:$PWD:$CPATH"
+          export LD_LIBRARY_PATH="$PWD:${LD_LIBRARY_PATH:-}"
+          ulimit -s unlimited 2>/dev/null || ulimit -s 65535 2>/dev/null || true
+          ./nizam build probes/canary.nz -o canary.wasm --target wasm32-wasi --lib-dir "$PWD"
+          # Run via wasmtime if fetchable. KNOWN BUG: wasm32 misreads
+          # List elements (docs/TODO.md §1) — the run is advisory until
+          # that is fixed; the build check above is the hard gate.
+          curl -sSfL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux.tar.xz -o /tmp/wasmtime.tar.xz \
+            && tar xf /tmp/wasmtime.tar.xz -C /tmp \
+            && /tmp/wasmtime-v51.0.0-x86_64-linux/wasmtime canary.wasm \
+            || echo "::warning::wasm canary run failed or skipped (known wasm32 List bug, docs/TODO.md)"
+
       - name: Stage install layout
         run: mantiq/packaging/stage.sh mantiq/nizam mantiq mantiq/packaging/.stage
 
@@ -171,8 +201,32 @@ jobs:
         with:
           name: linux-packages
 
-      - name: Publish to Pages apt repo
-        # Static apt repo on the gh-pages branch of a dedicated repo
-        # (nizam-mantiq-lang.github.io/apt): reprepro update-incoming
-        # pattern; see docs/TODO.md distribution section for the recipe.
-        run: echo "placeholder for reprepro gh-pages push"
+      - name: Build apt repo tree
+        run: |
+          sudo apt-get install -y -qq dpkg-dev apt-utils
+          mkdir -p apt/pool/main apt/dists/stable/main/binary-amd64
+          cp dist/nizam_*.deb apt/pool/main/
+          cd apt
+          dpkg-scanpackages --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages
+          gzip -k9 dists/stable/main/binary-amd64/Packages
+          {
+            echo "Origin: nizam-mantiq-lang"
+            echo "Label: nizam"
+            echo "Suite: stable"
+            echo "Codename: stable"
+            echo "Architectures: amd64"
+            echo "Components: main"
+            echo "Description: Nizam compiler apt repository (unsigned)"
+            # apt-ftparchive adds the Date + checksums sections.
+            apt-ftparchive release dists/stable
+          } > dists/stable/Release
+          ls -laR .
+
+      # Users then add:
+      #   deb [trusted=yes arch=amd64] https://nizam-mantiq-lang.github.io/mantiq stable main
+      # (unsigned repo until a GPG key secret is configured)
+      - name: Publish apt repo to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: apt

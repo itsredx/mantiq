@@ -1,0 +1,36 @@
+# AUR package: prebuilt Nizam/Mantiq compiler from the GitHub release.
+#
+# One-time setup (manual, needs an AUR account):
+#   git clone ssh://aur@aur.archlinux.org/nizam-bin.git
+#   cp packaging/aur/PKGBUILD nizam-bin/
+#   cd nizam-bin && updpkgsums && makepkg --printsrcinfo > .SRCINFO
+#   git add PKGBUILD .SRCINFO && git commit -m "nizam-bin 0.1.0" && git push
+#
+# On later releases bump pkgver + sha256sums (the release workflow
+# prints the tarball sha256; run updpkgsums locally).
+pkgname=nizam-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Nizam / Mantiq self-hosted compiler (prebuilt binary)"
+arch=('x86_64')
+url="https://github.com/nizam-mantiq-lang/mantiq"
+license=('MIT')
+depends=('gcc' 'clang')
+optdepends=('zig: alternative linker backend (used first when present)'
+            'wasmtime: run wasm32-wasi output')
+provides=('nizam')
+conflicts=('nizam')
+source=(
+    "nizam-${pkgver}-linux-x86_64.tar.gz::https://github.com/nizam-mantiq-lang/mantiq/releases/download/v${pkgver}/nizam-${pkgver}-linux-x86_64.tar.gz"
+    "LICENSE::https://raw.githubusercontent.com/nizam-mantiq-lang/mantiq/4437de2/LICENSE"
+)
+sha256sums=('fff07077090d38e0ccf171179e57edf6f2e4ecdf26295341f615de525343767f'
+            '5d15f649d7e45122d45b3790801665ce8c134d9ae3c95842d751848ec2980e16')
+
+package() {
+    # The release tarball is an FHS tree: usr/bin/nizam,
+    # usr/lib/mantiq/{glue,libs,std/}.
+    cp -r "${srcdir}/usr" "${pkgdir}/usr"
+    install -Dm644 "${srcdir}/LICENSE" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

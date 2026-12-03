@@ -61,3 +61,5 @@ contents:
     dst: /usr/lib/mantiq/std/sys.nz
   - src: packaging/.stage/usr/lib/mantiq/std/text.nz
     dst: /usr/lib/mantiq/std/text.nz
+  - src: packaging/.stage/usr/share/licenses/nizam/LICENSE
+    dst: /usr/share/licenses/nizam/LICENSE

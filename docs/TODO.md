@@ -18,6 +18,17 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   compile-only (`svc_test.nz`); nothing executes wasm List reads in
   CI — the canary should run in the release workflow.
 
+- [ ] **Implicit String→cstr coercion passes the struct address** (found
+  2026-12-03): `sb.append(s)` where `s as String` and append expects
+  cstr appends GARBAGE (the String struct's own bytes — pointer bytes
+  → strlen nondeterministic 4/5). Explicit `s.data to cstr` works.
+  Repro: /tmp/opencode/sbdbg3.nz pattern —
+  `String.make("hello")` → `sb.append(s)` → `sb.append("!")` → print
+  sb.data: garbage between. Suspect the implicit coercion at
+  method-call argument position does not deref to .data (or resolves
+  the call against the wrong overload). Also affected: any implicit
+  coercion site, not just StringBuilder.append.
+
 - [ ] **Native link: `|| clang` fallback has shifted arguments** (found
   2026-12-02 in the release CI): the last element of the link chain
   (main.nz ~1263) feeds clang misaligned args — output file treated as

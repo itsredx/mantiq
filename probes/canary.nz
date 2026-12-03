@@ -1,0 +1,41 @@
+// Release canary: deterministic smoke test for the freshly built
+// compiler. Exercised in .github/workflows/release.yml — native run
+// must produce exactly:
+//   canary: r1=89 r2=147 v=49 s=hello sb=10
+// (wasm32 currently misreads List elements — known bug, docs/TODO.md;
+// the wasm leg is build-checked only until that is fixed.)
+//
+// NOTE: sb.append(s.data to cstr) — the IMPLICIT String->cstr
+// coercion is broken (appends the struct's bytes; docs/TODO.md §1).
+import std.collections
+from std.string import String, StringBuilder
+
+extern fn printf(fmt as cstr, ...) as i32
+
+fn fib(n as i64) as i64:
+    if n < 2 to i64:
+        return n
+    return fib(n - 1 to i64) + fib(n - 2 to i64)
+
+fn main() as i32:
+    let xs as List[i64] = List[i64]()
+    var k as i64 = 1 to i64
+    while k <= 6 to i64:
+        xs.append(k * 7 to i64)
+        k = k + 1 to i64
+    let r1 as i64 = fib(11 to i64)
+    var r2 as i64 = 0 to i64
+    var i as i64 = 0 to i64
+    while i < xs.length():
+        r2 = r2 + xs[i]
+        i = i + 1 to i64
+    let v as i64 = xs[5] + xs[0]
+    let s as String = String.make("hello")
+    var sb as StringBuilder = StringBuilder.make()
+    sb.append("s=ok" to cstr)
+    sb.append(" " to cstr)
+    sb.append(s.data to cstr)
+    // NOTE: StringBuilder data has no NUL terminator — print via len,
+    // not %s.
+    printf("canary: r1=%ld r2=%ld v=%ld s=%s sb=%ld\n" to cstr, r1, r2, v, s.data, sb.len)
+    return 0 to i32
