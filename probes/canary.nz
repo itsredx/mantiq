@@ -2,13 +2,15 @@
 // compiler. Exercised in .github/workflows/release.yml — native run
 // must produce exactly:
 //   canary: r1=89 r2=147 v=49 s=hello sb=10
-// (wasm32 currently misreads List elements — known bug, docs/TODO.md;
-// the wasm leg is build-checked only until that is fixed.)
+// The SAME output is hard-gated for BOTH native and wasm32-wasi runs.
 //
 // NOTE: sb.append(s) uses the IMPLICIT String->cstr coercion — this
 // exercises the coercion lowering (codegen .data extraction) on every
 // release; it used to pass the struct address (docs/TODO.md §1, fixed
 // 2026-12-03).
+// NOTE: %lld everywhere — %ld is 32-bit on wasm32 (ILP32); i64/usize
+// printf args must be %lld + `to i64` or the vararg stream desyncs
+// (that desync masqueraded as the "wasm32 List[i64] read bug").
 import std.collections
 from std.string import String, StringBuilder
 
@@ -38,6 +40,7 @@ fn main() as i32:
     sb.append(" " to cstr)
     sb.append(s)
     // NOTE: StringBuilder data has no NUL terminator — print via len,
-    // not %s.
-    printf("canary: r1=%ld r2=%ld v=%ld s=%s sb=%ld\n" to cstr, r1, r2, v, s.data, sb.len)
+    // not %s. Use %lld (not %ld): long is 32-bit on wasm32 (ILP32), and
+    // usize is 32-bit there too — cast length-style values to i64.
+    printf("canary: r1=%lld r2=%lld v=%lld s=%s sb=%lld\n" to cstr, r1, r2, v, s.data, sb.len to i64)
     return 0 to i32

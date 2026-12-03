@@ -92,20 +92,22 @@ jobs:
             exit 1
           fi
 
-      - name: Canary (wasm32 build; run is advisory)
+      - name: Canary (wasm32 must pass)
         run: |
           cd mantiq
           export CPATH="$PWD/vendor:$PWD:$CPATH"
           export LD_LIBRARY_PATH="$PWD:${LD_LIBRARY_PATH:-}"
           ulimit -s unlimited 2>/dev/null || ulimit -s 65535 2>/dev/null || true
           ./nizam build probes/canary.nz -o canary.wasm --target wasm32-wasi --lib-dir "$PWD"
-          # Run via wasmtime if fetchable. KNOWN BUG: wasm32 misreads
-          # List elements (docs/TODO.md §1) — the run is advisory until
-          # that is fixed; the build check above is the hard gate.
           curl -sSfL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux.tar.xz -o /tmp/wasmtime.tar.xz \
-            && tar xf /tmp/wasmtime.tar.xz -C /tmp \
-            && /tmp/wasmtime-v51.0.0-x86_64-linux/wasmtime canary.wasm \
-            || echo "::warning::wasm canary run failed or skipped (known wasm32 List bug, docs/TODO.md)"
+            && tar xf /tmp/wasmtime.tar.xz -C /tmp
+          out=$(/tmp/wasmtime-v51.0.0-x86_64-linux/wasmtime canary.wasm)
+          echo "$out"
+          expected="canary: r1=89 r2=147 v=49 s=hello sb=10"
+          if [ "$out" != "$expected" ]; then
+            echo "::error::wasm32 canary mismatch: got [$out] want [$expected]"
+            exit 1
+          fi
 
       - name: Stage install layout
         run: mantiq/packaging/stage.sh mantiq/nizam mantiq mantiq/packaging/.stage

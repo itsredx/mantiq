@@ -8,15 +8,18 @@ ordered by impact. Landed items move to the bottom changelog.
 These produce misleading errors or invalid IR instead of clean
 diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
 
-- [ ] **wasm32 List[i64] runtime reads are wrong** (found 2026-12-02 by
-  the new stage4 canary, pre-existing — old compiler emits the same):
-  `/tmp/opencode/canary.nz` — `xs.length()` in a `while` condition
-  yields 0 (loop never runs) and `xs[5] + xs[0]` yields 147 (native:
-  49). Appends work; reads don't. Suspect wasm32 pointer-size math in
-  List element addressing (8- vs 12-byte stride or usize truncation).
-  Native target is correct. NOTE: suite's wasm checks are
-  compile-only (`svc_test.nz`); nothing executes wasm List reads in
-  CI — the canary should run in the release workflow.
+- [x] **"wasm32 List[i64] runtime reads are wrong" — MISDIAGNOSIS,
+  closed 2026-12-03**: the compiler's wasm32 List indexing was always
+  CORRECT (IR: extractvalue 0 + GEP i64 + load — verified). The wrong
+  outputs came from the PROBE programs' printf format strings: `%ld`
+  is 32-bit on wasm32 (ILP32), so each i64 variadic arg desyncs the
+  stream (repro: `printf("%ld %ld %ld\n", 1L, 2L, 3L)` → wasm prints
+  `1 0 2`; `%lld` prints `1 2 3`). With `%lld` + `to i64` casts the
+  canary produces IDENTICAL output native and wasm32-wasi
+  (`canary: r1=89 r2=147 v=49 s=hello sb=10`). The release workflow's
+  wasm leg is now a HARD output gate (was: build-only + advisory run).
+  LESSON: on wasm32, printf i64/usize args need %lld and explicit
+  i64 casts.
 
 - [x] **Implicit String→cstr coercion passed the struct address**
   (FOUND + FIXED 2026-12-03): `sb.append(s)` where `s as String` and
