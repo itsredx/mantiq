@@ -9325,6 +9325,93 @@ struct LLVMCodegen:
             if strcmp(expected_p_type.data to cstr, "{ ptr, ptr }" to cstr) == 0 and strcmp(arg_type.data to cstr, "{ ptr, ptr }" to cstr) != 0:
                 arg_val = self.emit_box_to_any(arg_val, arg_type, arg_node)
                 arg_type = String.make("{ ptr, ptr }" to cstr)
+            // Method calls: the def site records param types under the
+            // MANGLED name (StringBuilder_append#N, self = N 0), while the
+            // plain lookup above uses the bare method name (append#N).
+            // Re-look-up with the mangled name; user arg a_idx maps to def
+            // param index a_idx + 1 (the receiver). The callee's sema
+            // Function type has empty param_types for method calls, so
+            // this map is the only source of the expected param type.
+            var is_method_call_arg as bool = False
+            if node_kind(callee) == NodeType.MemberExpr:
+                let mc_obj as ptr[Node] = node_left(callee)
+                if mc_obj != None to ptr[Node]:
+                    let mc_obj_t as ptr[Type] = node_inferred_type(mc_obj)
+                    var mc_snm as String = String.make("" to cstr)
+                    if mc_obj_t != None to ptr[Type]:
+                        let mk1 as TypeKind = (deref mc_obj_t).kind
+                        if mk1 == TypeKind.Struct or mk1 == TypeKind.Class or mk1 == TypeKind.Interface or mk1 == TypeKind.Enum or mk1 == TypeKind.Union:
+                            mc_snm = (deref mc_obj_t).name
+                        elif mk1 == TypeKind.String:
+                            mc_snm = String.make("String" to cstr)
+                        elif mk1 == TypeKind.RawPointer and (deref mc_obj_t).payload != None to ptr[Type]:
+                            let mc_pl as ptr[Type] = (deref mc_obj_t).payload
+                            let mk2 as TypeKind = (deref mc_pl).kind
+                            if mk2 == TypeKind.Struct or mk2 == TypeKind.Class or mk2 == TypeKind.Interface or mk2 == TypeKind.Enum or mk2 == TypeKind.Union:
+                                mc_snm = (deref mc_pl).name
+                            elif mk2 == TypeKind.String:
+                                mc_snm = String.make("String" to cstr)
+                    if mc_snm.len > 0 to usize:
+                        // Strip generic params: List[i64] -> List.
+                        if (deref mc_snm).data != None and (strchr((deref mc_snm).data to cstr, '[' to i32) to usize) != 0 to usize:
+                            let bp3 as cstr = strchr((deref mc_snm).data to cstr, '[' to i32)
+                            let base_len3 as usize = (bp3 to usize) -((deref mc_snm).data to usize)
+                            if base_len3 > 0 to usize:
+                                let bbuf3 as ptr[u8] = make[u8](base_len3 + 1 to usize) to ptr[u8]
+                                let _m3 as ptr = memcpy(bbuf3 to ptr, (deref mc_snm).data to ptr, base_len3)
+                                bbuf3[base_len3] = 0 to u8
+                                mc_snm = String.make(bbuf3 to cstr)
+                                free(bbuf3 to ptr)
+                        let mkey as StringBuilder = StringBuilder.make()
+                        append_str(ref mkey, mc_snm)
+                        append_cstr(ref mkey, "_" to cstr)
+                        append_str(ref mkey, node_name(callee))
+                        append_cstr(ref mkey, "#" to cstr)
+                        let midx_buf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                        let _mi as i32 = sprintf(midx_buf, "%lld" to cstr, a_idx + 1 to i64)
+                        append_cstr(ref mkey, midx_buf to cstr)
+                        free(midx_buf to ptr)
+                        let mkey_s as String = mkey.to_string()
+                        mkey.deinit()
+                        if (deref self).type_aliases.has(mkey_s):
+                            expected_p_type = (deref self).type_aliases[mkey_s]
+                            is_method_call_arg = True
+            // Implicit String->cstr coercion at call-argument position: a
+            // String-typed arg ({ ptr, i64, i64 } struct value) flowing
+            // into a cstr param (LLVM ptr) must pass the .data pointer.
+            // The byval spill below passes the struct ADDRESS instead —
+            // strlen inside the callee then reads the .data pointer's own
+            // bytes as string data (silent garbage, nondeterministic len).
+            // Trigger: the callee's sema Function type carries a CStr
+            // param (direct calls), or the signature map says the param
+            // is a bare ptr and the arg is a String struct (method calls;
+            // sema rejects String->ptr[T], so a bare-ptr param receiving
+            // a String can only be cstr).
+            var exp_is_cstr as bool = False
+            if callee_t != None to ptr[Type] and (deref callee_t).kind == TypeKind.Function:
+                let c_params as ptr[List[Type]] = ref (deref callee_t).param_types
+                if c_params != None to ptr[List[Type]] and a_idx < (deref c_params).length():
+                    let exp_t as ptr[Type] = ref (deref c_params)[a_idx]
+                    if exp_t != None to ptr[Type] and (deref exp_t).kind == TypeKind.CStr:
+                        exp_is_cstr = True
+            if not exp_is_cstr and strcmp(expected_p_type.data to cstr, "ptr" to cstr) == 0:
+                exp_is_cstr = True
+            if exp_is_cstr:
+                let arg_inf_t5 as ptr[Type] = node_inferred_type(arg_node)
+                if arg_inf_t5 != None to ptr[Type]:
+                    let a_kind5 as TypeKind = (deref arg_inf_t5).kind
+                    if a_kind5 == TypeKind.String or a_kind5 == TypeKind.Utf8Str or a_kind5 == TypeKind.AsciiStr:
+                        if strcmp(arg_type.data to cstr, "{ ptr, i64, i64 }" to cstr) == 0 or strcmp(arg_type.data to cstr, "{ ptr, i32, i32 }" to cstr) == 0:
+                            let d_ext as ptr[u8] = self.fresh_temp()
+                            append_cstr(ref (deref self).main_out, "  ")
+                            append_cstr(ref (deref self).main_out, d_ext to cstr)
+                            append_cstr(ref (deref self).main_out, " = extractvalue ")
+                            append_str(ref (deref self).main_out, arg_type)
+                            append_cstr(ref (deref self).main_out, " ")
+                            append_cstr(ref (deref self).main_out, arg_val to cstr)
+                            append_cstr(ref (deref self).main_out, ", 0\n")
+                            arg_val = d_ext
+                            arg_type = String.make("ptr" to cstr)
             if is_struct_byval(arg_type):
                 let t_spill as ptr[u8] = self.fresh_temp()
                 append_cstr(ref (deref self).main_out, "  ")

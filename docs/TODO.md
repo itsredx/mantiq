@@ -18,16 +18,28 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   compile-only (`svc_test.nz`); nothing executes wasm List reads in
   CI — the canary should run in the release workflow.
 
-- [ ] **Implicit String→cstr coercion passes the struct address** (found
-  2026-12-03): `sb.append(s)` where `s as String` and append expects
-  cstr appends GARBAGE (the String struct's own bytes — pointer bytes
-  → strlen nondeterministic 4/5). Explicit `s.data to cstr` works.
-  Repro: /tmp/opencode/sbdbg3.nz pattern —
-  `String.make("hello")` → `sb.append(s)` → `sb.append("!")` → print
-  sb.data: garbage between. Suspect the implicit coercion at
-  method-call argument position does not deref to .data (or resolves
-  the call against the wrong overload). Also affected: any implicit
-  coercion site, not just StringBuilder.append.
+- [x] **Implicit String→cstr coercion passed the struct address**
+  (FOUND + FIXED 2026-12-03): `sb.append(s)` where `s as String` and
+  append expects cstr appended GARBAGE (the String struct's own bytes
+  — pointer bytes → strlen nondeterministic 4/5). Explicit
+  `s.data to cstr` was the workaround.
+  ROOT CAUSE (codegen emit_call_expr arg loop): a String-typed arg is
+  a `{ ptr, i64, i64 }` struct value; with no expected-param check the
+  arg was spilled byval (alloca+store) and the callee received the
+  struct ADDRESS — strlen then read the .data pointer's own bytes.
+  Two gaps: (1) the callee's sema Function type has EMPTY param_types
+  for method calls, so codegen couldn't see the cstr param; (2) the
+  expected-param type map is keyed by the BARE method name at call
+  sites (`append#0`) but the MANGLED name at def sites
+  (`StringBuilder_append#1`, self = index 0).
+  FIX (src/codegen.nz): for MemberExpr callees re-look-up
+  `type_aliases["<mangled>#<a_idx+1>"]`; when the expected param is
+  cstr/sema-CStr or a bare ptr while the arg is a String struct, emit
+  `extractvalue ..., 0` (the .data pointer) instead of the byval
+  spill. Method + direct call positions both covered. Bare-ptr
+  fallback is safe: sema rejects String→ptr[T], so a String arg at a
+  bare-ptr param can only be cstr. Suite 50/50, canary exact,
+  fmt idempotent.
 
 - [ ] **Native link: `|| clang` fallback has shifted arguments** (found
   2026-12-02 in the release CI): the last element of the link chain
@@ -120,16 +132,16 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
     all → link with `zig cc` (zig 0.14.1 fetched directly;
     mlugg/setup-zig 404s)
   - `patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq'` after build
-- [ ] **AUR `nizam`/`nizam-bin` PKGBUILD** (one-time AUR push; uses the
-  release tarball as source)
+- [ ] **AUR push** (one-time, manual): PKGBUILD ready in
+  `packaging/aur/PKGBUILD` — needs an AUR account; commands in the
+  file header.
 - [x] **apt repo recipe** (DONE 2026-12-03): workflow job builds
   pool/ + dists/stable (dpkg-scanpackages + apt-ftparchive Release)
   and pushes to the gh-pages branch (peaceiris action). Package
   metadata verified on the branch. Users:
   `deb [trusted=yes arch=amd64] https://nizam-mantiq-lang.github.io/mantiq stable main`
-  NOTE: **GitHub Pages serving needs enabling once, by a repo admin**:
-  Settings -> Pages -> Source "Deploy from a branch" -> gh-pages /root.
-  Until then the URL 404s. Unsigned repo — add a GPG secret later.
+  Pages serving ENABLED 2026-12-03 (all URLs 200; deb sha256 matches
+  the Packages entry). Unsigned repo — add a GPG secret later.
 - [x] **canaries in the release workflow** (DONE 2026-12-03, green):
   `probes/canary.nz` — native run hard-gated to the exact expected
   output (`canary: r1=89 r2=147 v=49 s=hello sb=10`); wasm32 leg

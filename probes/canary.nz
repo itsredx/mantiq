@@ -5,8 +5,10 @@
 // (wasm32 currently misreads List elements — known bug, docs/TODO.md;
 // the wasm leg is build-checked only until that is fixed.)
 //
-// NOTE: sb.append(s.data to cstr) — the IMPLICIT String->cstr
-// coercion is broken (appends the struct's bytes; docs/TODO.md §1).
+// NOTE: sb.append(s) uses the IMPLICIT String->cstr coercion — this
+// exercises the coercion lowering (codegen .data extraction) on every
+// release; it used to pass the struct address (docs/TODO.md §1, fixed
+// 2026-12-03).
 import std.collections
 from std.string import String, StringBuilder
 
@@ -34,7 +36,7 @@ fn main() as i32:
     var sb as StringBuilder = StringBuilder.make()
     sb.append("s=ok" to cstr)
     sb.append(" " to cstr)
-    sb.append(s.data to cstr)
+    sb.append(s)
     // NOTE: StringBuilder data has no NUL terminator — print via len,
     // not %s.
     printf("canary: r1=%ld r2=%ld v=%ld s=%s sb=%ld\n" to cstr, r1, r2, v, s.data, sb.len)
