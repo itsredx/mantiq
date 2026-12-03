@@ -1,0 +1,24 @@
+Origin: nizam-mantiq-lang
+Label: nizam
+Suite: stable
+Codename: stable
+Architectures: amd64
+Components: main
+Description: Nizam compiler apt repository (unsigned)
+Date: Thu, 03 Dec 2026 14:56:00 +0000
+MD5Sum:
+ 2625ad2aa8938d33cfb2be43e878e7d1              200 Release
+ c3b0741b09cd325367eb777d70ee5133              626 main/binary-amd64/Packages
+ b8cb6466966f3ba15ac72a5ce609c0b1              456 main/binary-amd64/Packages.gz
+SHA1:
+ 7b7afdcd650d57bbae5e2f979795bb8a0df5d37b              200 Release
+ 0e24bf3c2f9c61c206491eae206150d302db670a              626 main/binary-amd64/Packages
+ 001e5ebdc4c2724f58f9aa921ea96fe3a59837f3              456 main/binary-amd64/Packages.gz
+SHA256:
+ 8ddc0386bde49c46b4cb68781cbf42be910738e95d33db334a0e38aafe26983e              200 Release
+ 827df5dd677bb6050add66c5a61f183226f11c0650913b16436cf0e74e9a5feb              626 main/binary-amd64/Packages
+ 96018433a248ce8311ee035c3ec3c81aa076e098266be4337955c4545e00408b              456 main/binary-amd64/Packages.gz
+SHA512:
+ 4bf2eb32de0d9cd1f490faaeb6687582a5d41f53027a72b85b6a35ca3b6df545280950629d245079d12f19e344acfb591950727270625522e79c882a17cd28e8              200 Release
+ f6ce4e1b43de1f2f9c747fd9128e901a6aba841219af04e84dac4304a07fca1aa619d02dd6b177ea176928ccbfe35d5720ccbb498f4177054825c0c8510b3fc1              626 main/binary-amd64/Packages
+ e8c7828d68b2ef9b05cafd57ecff5af6d6021246970d6557f28fb8479e8dd6213afaefacee867a736cc69951f5e178fc046627665019b25d3ad5aefa7bd6e391              456 main/binary-amd64/Packages.gz

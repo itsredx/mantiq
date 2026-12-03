@@ -1,0 +1,18 @@
+Package: nizam
+Version: 0.1.0
+Architecture: amd64
+Maintainer: nizam-mantiq-lang <noreply@github.com>
+Installed-Size: 10305
+Depends: clang | gcc
+Filename: pool/main/nizam_0.1.0_amd64.deb
+Size: 1936706
+MD5sum: e394086e608b615b5544c9cd1cf6ea3a
+SHA1: 2260a7d306daeca446ff414e091358d40a972df7
+SHA256: a41e3fbc82c49850a7586271848d468bd84805998536a8700cb0f28e99104fa9
+Section: devel
+Priority: optional
+Homepage: https://github.com/nizam-mantiq-lang/mantiq
+Description: Nizam / Mantiq self-hosted compiler.
+ Compiles .nz/.mq sources to native ELF (via clang/gcc) and wasm32.
+ Includes the installed stdlib under /usr/lib/mantiq/std.
+
