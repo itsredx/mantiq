@@ -93,6 +93,30 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
 - [ ] **`nizam version` stamping**: `version` reports v0.1.0; wire a
   build-time version define so release builds stamp automatically.
 
+## 3a. Release workflow status (v0.1.0 GREEN, 2026-12-03)
+
+- [x] **First packaged release**: run 47002243959, all 4 jobs green.
+  Assets: tar.gz / deb / rpm / pkg.tar.zst.
+- [x] **Packaging bugs fixed along the way** (each found via CI):
+  - checkout `path: mantiq` (steps `cd` into it)
+  - SONAME on `libtree-sitter-mantiq.so` — without it zig cc bakes the
+    absolute link-time path into NEEDED; RUNPATH can't redirect
+  - zig shim: native `zig cc` defaults to `-mcpu=native` (AVX2 SIGILL
+    on older hosts) — link now cross-targets
+    `x86_64-linux-gnu.2.17` (baseline CPU, glibc 2.17)
+  - nfpm trailing-slash dir srcs flatten — explicit contents
+  - runner clang 14 rejects opaque-pointer `.ll`; gcc can't read IR at
+    all → link with `zig cc` (zig 0.14.1 fetched directly;
+    mlugg/setup-zig 404s)
+  - `patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib/mantiq'` after build
+- [ ] **AUR `nizam`/`nizam-bin` PKGBUILD** (one-time AUR push; uses the
+  release tarball as source)
+- [ ] **apt repo**: the workflow's apt-repo job is still a placeholder;
+  needs a reprepro/dpkg-scanpackages -> gh-pages recipe
+- [ ] **canary in the release workflow**: run the stage4 wasm canary +
+  the native canary on the built binaries so the wasm32 List bug is
+  caught by CI
+
 ---
 
 ## Landed
