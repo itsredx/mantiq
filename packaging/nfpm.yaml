@@ -30,8 +30,34 @@ overrides:
       - gcc
 
 # Files staged by packaging/stage.sh (run before nfpm).
+# NOTE: nfpm flattens trailing-slash directory srcs recursively, so
+# every file is listed explicitly (std/ is flat: 9 modules).
 contents:
   - src: packaging/.stage/usr/bin/nizam
     dst: /usr/bin/nizam
-  - src: packaging/.stage/usr/lib/mantiq/
-    dst: /usr/lib/mantiq/
+  - src: packaging/.stage/usr/lib/mantiq/tree_sitter_helper.c
+    dst: /usr/lib/mantiq/tree_sitter_helper.c
+  - src: packaging/.stage/usr/lib/mantiq/tree_sitter_helper.o
+    dst: /usr/lib/mantiq/tree_sitter_helper.o
+  - src: packaging/.stage/usr/lib/mantiq/libtree-sitter-mantiq.so
+    dst: /usr/lib/mantiq/libtree-sitter-mantiq.so
+  - src: packaging/.stage/usr/lib/mantiq/libtree-sitter-mantiq.a
+    dst: /usr/lib/mantiq/libtree-sitter-mantiq.a
+  - src: packaging/.stage/usr/lib/mantiq/std/string.nz
+    dst: /usr/lib/mantiq/std/string.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/collections.nz
+    dst: /usr/lib/mantiq/std/collections.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/math.nz
+    dst: /usr/lib/mantiq/std/math.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/mem.nz
+    dst: /usr/lib/mantiq/std/mem.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/path.nz
+    dst: /usr/lib/mantiq/std/path.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/perf.nz
+    dst: /usr/lib/mantiq/std/perf.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/sync.nz
+    dst: /usr/lib/mantiq/std/sync.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/sys.nz
+    dst: /usr/lib/mantiq/std/sys.nz
+  - src: packaging/.stage/usr/lib/mantiq/std/text.nz
+    dst: /usr/lib/mantiq/std/text.nz
