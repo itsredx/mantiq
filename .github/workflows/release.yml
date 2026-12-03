@@ -209,6 +209,9 @@ jobs:
           cd apt
           dpkg-scanpackages --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages
           gzip -k9 dists/stable/main/binary-amd64/Packages
+          # Scan BEFORE the Release file exists (else apt-ftparchive
+          # hashes the partially-written Release into itself).
+          apt-ftparchive release dists/stable > /tmp/relbody
           {
             echo "Origin: nizam-mantiq-lang"
             echo "Label: nizam"
@@ -218,7 +221,7 @@ jobs:
             echo "Components: main"
             echo "Description: Nizam compiler apt repository (unsigned)"
             # apt-ftparchive adds the Date + checksums sections.
-            apt-ftparchive release dists/stable
+            cat /tmp/relbody
           } > dists/stable/Release
           ls -laR .
 
