@@ -1,9 +1,16 @@
+// p33c: first-class fn passing — a fn value flows into a `fn(i32) as
+// i32` parameter and is called indirectly. Also guards the sema check:
+// a non-fn value in that slot is now E0308 (was: invalid IR
+// `store { ptr, ptr } 21` + cascading link noise).
 extern fn printf(fmt as cstr, ...) as i32
 
 fn apply_op(f as fn(i32) as i32, val as i32) as i32:
     return f(val)
 
+fn dbl(x as i32) as i32:
+    return x * 2 to i32
+
 fn main() as i32:
-    let r as i32 = apply_op(14, 21)
+    let r as i32 = apply_op(dbl, 21)
     printf("r=%d\n" to cstr, r)
     return 0 to i32

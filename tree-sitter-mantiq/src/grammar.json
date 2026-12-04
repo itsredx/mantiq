@@ -5409,7 +5409,7 @@
     },
     "number": {
       "type": "PATTERN",
-      "value": "\\d+(\\.\\d+)?"
+      "value": "0[xX][0-9a-fA-F]+|\\d+(\\.\\d+)?"
     },
     "boolean_literal": {
       "type": "CHOICE",

@@ -395,6 +395,7 @@ struct Lowerer:
             let arg_d as ptr[NumberLiteralData] = make_ast[NumberLiteralData](1 to usize) to ptr[NumberLiteralData]
             (deref arg_d).val = q_val
             (deref arg_d).is_float = False
+            (deref arg_d).has_i64 = False
             (deref arg_n).data = arg_d to ptr[u8]
             var args as List[ptr[Node]] = List[ptr[Node]]()
             args.append(arg_n)
@@ -1284,8 +1285,17 @@ struct Lowerer:
         let data as ptr[NumberLiteralData] = make_ast[NumberLiteralData](1 to usize) to ptr[NumberLiteralData]
         (deref data).val = val
         extern fn strchr(s as cstr, c as i32) as cstr
+        extern fn strtoull(s as cstr, endptr as ptr, base as i32) as u64
         let is_flt as bool = strchr(num_str.data to cstr, '.' to i32) != None to cstr
         (deref data).is_float = is_flt
+        // Hex literals: keep a bit-faithful u64 view alongside the f64 val.
+        // f64 loses precision above 2^53 and the later `val to i64` cast
+        // cannot represent 2^63..2^64-1, so integer uses would corrupt.
+        if num_str.len >= 3 to usize and (deref num_str.data) == 48 to u8 and ((deref (num_str.data to usize + 1 to usize) to ptr[u8]) == 120 to u8 or (deref (num_str.data to usize + 1 to usize) to ptr[u8]) == 88 to u8):
+            let u as u64 = strtoull(num_str.data to cstr, None to ptr, 16 to i32)
+            (deref data).i64_val = u to i64
+            (deref data).has_i64 = True
+            (deref data).is_float = False
         (deref n).data = data to ptr[u8]
         return n
 

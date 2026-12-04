@@ -55,21 +55,39 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   `expected type`) — the release workflow installs zig 0.14.1 for the
   link. gcc cannot read `.ll` either.
 
-- [ ] **Fn-type param mismatch not checked at sema** (p33c): passing a
-  non-fn value for a `fn(...) as ...` parameter (e.g.
-  `apply_op(14, 21)` where the param is `fn(i32) as i32`) compiles to
-  invalid IR (`store { ptr, ptr } 14, ...` — "integer constant must
-  have integer type" at clang, plus cascading linker noise). Needs a
-  sema E-code: "expected fn type, got i32". The p33c probe file itself
-  is also wrong (committed without ever passing a fn) — fix it to
-  actually test first-class fn passing (verified working: r=42).
-- [ ] **Inline `if cond: a else: b` inside variadic printf args** emits
-  `void null` into the call (broken `.ll`, build fails with confusing
-  clang errors). Workaround: precompute into locals. Should either be
-  supported or rejected with a clear message at sema.
-- [ ] **Hex literal edge cases** (`0xFFFFFFFFFFFFFFFF`) fail sema as
-  "undeclared variable" — misleading; should parse as a numeric literal
-  or report a literal-range error. Workaround: `-1 to i64`.
+- [x] **Fn-type param mismatch not checked at sema** (p33c, FIXED
+  2026-12-04): typecheck.nz Function-callee arg loop now validates
+  every argument: literal args are skipped (NumberLiteral pinning
+  would masquerade), otherwise the inferred kind must be
+  Function/Closure/Unknown/Error — anything else emits E0308
+  ("argument N of 'f' expects a function of type ..., got ...")
+  pointing at the exact arg. `apply_op(14, 21)` now fails cleanly at
+  sema instead of `store { ptr, ptr } 14, ...` invalid IR. The p33c
+  probe file was rewritten to actually test first-class fn passing
+  (dbl(21) → r=42, verified).
+
+- [x] **Inline `if cond: a else: b` inside variadic printf args** —
+  VERIFIED WORKING 2026-12-04 (fixed as a side effect of earlier
+  sema/codegen changes): `printf("v=%lld\n", (cond ? 1 : 2))`-style
+  inline conditionals in variadic args emit valid IR (`val=1`). Closed
+  without new code.
+
+- [x] **Hex literal edge cases** (FIXED 2026-12-04): hex literals were
+  mis-lexed — the grammar's `number` rule was decimal-only, so
+  `0xFF` lexed as `0` + identifier `xFF` → E0101 "undeclared
+  variable" (misleading). Fix, four layers:
+  grammar.js `number` → `/0[xX][0-9a-fA-F]+|\d+(\.\d+)?/` (hex first),
+  parser regenerated (CLI 0.27.0, ABI 15); `lower_number` detects the
+  0x prefix and stores a bit-faithful u64 via `strtoull` base 16 into
+  new `i64_val`/`has_i64` fields on NumberLiteralData (f64 `val` still
+  carries the float view — strtod handles hex per C99); codegen's int
+  emit path uses `i64_val` when `has_i64` (the old path went f64 →
+  `%lld`, which corrupts above 2^53 and cannot represent 2^63..2^64-1
+  as i64); two's-complement for values ≥ 2^63. Verified:
+  `0xFF`=255, `0xDEADBEEF` as u32=3735928559, `0x7FFFFFFFFFFFFFFF`,
+  `0xFFFFFFFFFFFFFFFF` as u64=18446744073709551615 / as i64=-1,
+  hex arithmetic (`0x10 + 0xF`=31). Unpinned literals still default
+  to i32 (pre-existing).
 - [ ] **One-line fn body** (`fn f(v as i32) as i32: return v+5`) is a
   parser limitation with no hint. At minimum, a parser error pointing
   at the multi-line form.
@@ -148,7 +166,8 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
 - [x] **canaries in the release workflow** (DONE 2026-12-03, green):
   `probes/canary.nz` — native run hard-gated to the exact expected
   output (`canary: r1=89 r2=147 v=49 s=hello sb=10`); wasm32 leg
-  build-gated + wasmtime run advisory until the List bug is fixed.
+  now a HARD output gate (identical output native and wasm32-wasi,
+  run 47132072303).
 
 ---
 

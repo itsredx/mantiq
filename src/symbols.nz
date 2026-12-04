@@ -168,6 +168,8 @@ struct IdentifierData:
 struct NumberLiteralData:
     public var val as f64
     public var is_float as bool
+    public var i64_val as i64
+    public var has_i64 as bool
 
 
 struct StringLiteralData:
@@ -1289,6 +1291,47 @@ fn set_node_is_float(n as ptr[Node], is_flt as bool):
     if k == NodeType.NumberLiteral:
         let d as ptr[NumberLiteralData] = (deref n).data to ptr[NumberLiteralData]
         (deref d).is_float = is_flt
+
+
+// i64_val accessor (NumberLiteral): bit-faithful integer view for hex
+// literals (f64 loses precision above 2^53 and cannot round-trip
+// 2^63..2^64-1 through a signed i64 cast).
+fn node_i64_val(n as ptr[Node]) as i64:
+    if n == None to ptr[Node] or (deref n).data == None to ptr[u8]:
+        return 0 to i64
+    let k as NodeType = (deref n).kind
+    if k == NodeType.NumberLiteral:
+        let d as ptr[NumberLiteralData] = (deref n).data to ptr[NumberLiteralData]
+        return (deref d).i64_val
+    return 0 to i64
+
+
+fn set_node_i64_val(n as ptr[Node], v as i64):
+    if n == None to ptr[Node] or (deref n).data == None to ptr[u8]:
+        return
+    let k as NodeType = (deref n).kind
+    if k == NodeType.NumberLiteral:
+        let d as ptr[NumberLiteralData] = (deref n).data to ptr[NumberLiteralData]
+        (deref d).i64_val = v
+
+
+fn node_has_i64(n as ptr[Node]) as bool:
+    if n == None to ptr[Node] or (deref n).data == None to ptr[u8]:
+        return False
+    let k as NodeType = (deref n).kind
+    if k == NodeType.NumberLiteral:
+        let d as ptr[NumberLiteralData] = (deref n).data to ptr[NumberLiteralData]
+        return (deref d).has_i64
+    return False
+
+
+fn set_node_has_i64(n as ptr[Node], h as bool):
+    if n == None to ptr[Node] or (deref n).data == None to ptr[u8]:
+        return
+    let k as NodeType = (deref n).kind
+    if k == NodeType.NumberLiteral:
+        let d as ptr[NumberLiteralData] = (deref n).data to ptr[NumberLiteralData]
+        (deref d).has_i64 = h
 
 
 fn node_str_val(n as ptr[Node]) as String:

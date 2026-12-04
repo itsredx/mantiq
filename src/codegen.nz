@@ -5,7 +5,7 @@ from std.option import Empty, Option
 from std.string import String, StringBuilder
 
 from layout import Target
-from symbols import ImportKind, Node, NodeType, Symbol, SymbolKind, TypeAnnotation, node_access_modifier, node_alias, node_auto_drops, node_body, node_captured_vars, node_cond, node_declarations, node_else_branch, node_import_kind, node_imported_symbols, node_inferred_type, node_is_extern, node_is_float, node_is_gil_independent, node_is_mut, node_is_nogil, node_is_python_extern, node_is_variadic, node_is_vectorized, node_kind, node_left, node_module_name, node_name, node_name_ptr, node_op, node_op_ptr, node_params, node_python_module, node_return_names, node_return_type_annot, node_return_type_annots, node_right, node_span, node_str_val, node_str_val_ptr, node_target, node_then_branch, node_type_annots, node_val, set_node_inferred_type, set_node_name
+from symbols import ImportKind, Node, NodeType, Symbol, SymbolKind, TypeAnnotation, node_access_modifier, node_alias, node_auto_drops, node_body, node_captured_vars, node_cond, node_declarations, node_else_branch, node_has_i64, node_i64_val, node_import_kind, node_imported_symbols, node_inferred_type, node_is_extern, node_is_float, node_is_gil_independent, node_is_mut, node_is_nogil, node_is_python_extern, node_is_variadic, node_is_vectorized, node_kind, node_left, node_module_name, node_name, node_name_ptr, node_op, node_op_ptr, node_params, node_python_module, node_return_names, node_return_type_annot, node_return_type_annots, node_right, node_span, node_str_val, node_str_val_ptr, node_target, node_then_branch, node_type_annots, node_val, set_node_inferred_type, set_node_name
 from types import Type, TypeKind, make_ptr_type, make_struct_type, make_type
 
 
@@ -1850,7 +1850,7 @@ struct LLVMCodegen:
             self.register_builtin_struct("InterfaceDeclData", "{ { ptr, i32, i32 }, ptr, { ptr, i32, i32 } }")
             self.register_builtin_struct("BinaryExprData", "{ { ptr, i32, i32 }, ptr, ptr }")
             self.register_builtin_struct("IdentifierData", "{ { ptr, i32, i32 } }")
-            self.register_builtin_struct("NumberLiteralData", "{ double, i8 }")
+            self.register_builtin_struct("NumberLiteralData", "{ double, i8, i64, i8 }")
             self.register_builtin_struct("StringLiteralData", "{ { ptr, i32, i32 } }")
             self.register_builtin_struct("MacroDeclData", "{ { ptr, i32, i32 }, { ptr, i32, i32 }, ptr }")
             self.register_builtin_struct("MacroInvocationData", "{ { ptr, i32, i32 }, { ptr, i32, i32 } }")
@@ -1920,7 +1920,7 @@ struct LLVMCodegen:
             self.register_builtin_struct("InterfaceDeclData", "{ { ptr, i64, i64 }, ptr, { ptr, i64, i64 } }")
             self.register_builtin_struct("BinaryExprData", "{ { ptr, i64, i64 }, ptr, ptr }")
             self.register_builtin_struct("IdentifierData", "{ { ptr, i64, i64 } }")
-            self.register_builtin_struct("NumberLiteralData", "{ double, i8 }")
+            self.register_builtin_struct("NumberLiteralData", "{ double, i8, i64, i8 }")
             self.register_builtin_struct("StringLiteralData", "{ { ptr, i64, i64 } }")
             self.register_builtin_struct("MacroDeclData", "{ { ptr, i64, i64 }, { ptr, i64, i64 }, ptr }")
             self.register_builtin_struct("MacroInvocationData", "{ { ptr, i64, i64 }, { ptr, i64, i64 } }")
@@ -2022,6 +2022,8 @@ struct LLVMCodegen:
         self.register_field_idx("IdentifierData" to cstr, "name" to cstr, 0 to i32)
         self.register_field_idx("NumberLiteralData" to cstr, "val" to cstr, 0 to i32)
         self.register_field_idx("NumberLiteralData" to cstr, "is_float" to cstr, 1 to i32)
+        self.register_field_idx("NumberLiteralData" to cstr, "i64_val" to cstr, 2 to i32)
+        self.register_field_idx("NumberLiteralData" to cstr, "has_i64" to cstr, 3 to i32)
         self.register_field_idx("StringLiteralData" to cstr, "str_val" to cstr, 0 to i32)
         self.register_field_idx("MacroDeclData" to cstr, "name" to cstr, 0 to i32)
         self.register_field_idx("MacroDeclData" to cstr, "params" to cstr, 1 to i32)
@@ -5170,7 +5172,10 @@ struct LLVMCodegen:
                 extern fn format_llvm_float(val as f64, is_f32 as i32, out_buf as ptr[u8])
                 format_llvm_float(val, is_f32, buf)
             else:
-                let _ as i32 = sprintf(buf, "%lld" to cstr, val to i64)
+                if node_has_i64(node):
+                    let _ as i32 = sprintf(buf, "%lld" to cstr, node_i64_val(node))
+                else:
+                    let _ as i32 = sprintf(buf, "%lld" to cstr, val to i64)
             return buf
         elif nt == NodeType.Identifier:
             let id_name_ptr as ptr[String] = node_name_ptr(node)

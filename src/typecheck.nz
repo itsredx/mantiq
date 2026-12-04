@@ -1968,6 +1968,66 @@ struct TypeChecker:
                                 if node_kind(arg_node) == NodeType.NumberLiteral:
                                     set_node_inferred_type(arg_node, expected_t)
                             let dummy_a as ptr[Type] = self.typecheck_node(arg_node)
+                            // A fn/closure-typed param only accepts a
+                            // fn/closure arg. A plain value here (e.g.
+                            // `apply_op(14, 21)` with `f as fn(i32) as
+                            // i32`) used to reach codegen as
+                            // `store { ptr, ptr } 21` — invalid IR plus
+                            // cascading link noise. Report E0308 at sema.
+                            // Note: NumberLiteral args are pinned to the
+                            // expected type above, so a literal arg would
+                            // masquerade as fn-typed — check literal kinds
+                            // directly instead of trusting inference.
+                            if a_idx < expected_count:
+                                let exp_fn_t as ptr[Type] = ref (deref params)[a_idx]
+                                if exp_fn_t != None to ptr[Type]:
+                                    let exp_k as TypeKind = (deref exp_fn_t).kind
+                                    if exp_k == TypeKind.Function or exp_k == TypeKind.Closure:
+                                        var arg_is_fn as bool = False
+                                        var arg_got as String = String.make("value" to cstr)
+                                        let a_nt as NodeType = node_kind(arg_node)
+                                        if a_nt == NodeType.NumberLiteral or a_nt == NodeType.StringLiteral or a_nt == NodeType.BooleanLiteral:
+                                            arg_is_fn = False
+                                            arg_got = String.make("literal" to cstr)
+                                        else:
+                                            let arg_t_fn as ptr[Type] = node_inferred_type(arg_node)
+                                            if arg_t_fn == None to ptr[Type]:
+                                                arg_is_fn = True
+                                            else:
+                                                let a_k_fn as TypeKind = (deref arg_t_fn).kind
+                                                if a_k_fn == TypeKind.Function or a_k_fn == TypeKind.Closure or a_k_fn == TypeKind.Unknown or a_k_fn == TypeKind.Error:
+                                                    arg_is_fn = True
+                                                else:
+                                                    let got_nm as String = nizam_type_name_of(arg_t_fn)
+                                                    if got_nm.len > 0 to usize:
+                                                        arg_got = got_nm
+                                        if not arg_is_fn:
+                                            extern fn sprintf(
+                                                str as ptr[u8],
+                                                format as cstr,
+                                                ...,
+                                            ) as i32
+                                            extern fn free(p as ptr)
+                                            var exp_nm as String = String.make("function" to cstr)
+                                            if (deref exp_fn_t).name.data != None to ptr[u8] and (deref exp_fn_t).name.len > 0 to usize:
+                                                exp_nm = (deref exp_fn_t).name
+                                            let fcallee_nm as String = node_name(callee)
+                                            let fmsg as StringBuilder = StringBuilder.make()
+                                            fmsg.append("argument " to cstr)
+                                            let fidx_buf as ptr[u8] = make[u8](32 to usize) to ptr[u8]
+                                            let _fidx as i32 = sprintf(fidx_buf, "%ld" to cstr, a_idx + 1 to i64)
+                                            fmsg.append(fidx_buf to cstr)
+                                            free(fidx_buf to ptr)
+                                            fmsg.append(" of '" to cstr)
+                                            fmsg.append(fcallee_nm)
+                                            fmsg.append("' expects a function of type '" to cstr)
+                                            fmsg.append(exp_nm)
+                                            fmsg.append("', got '" to cstr)
+                                            fmsg.append(arg_got)
+                                            fmsg.append("'" to cstr)
+                                            let fd as ptr[Diagnostic] = (deref (deref self).sema).report_error_node("E0308" to cstr, fmsg.to_string(), arg_node)
+                                            if fd != None to ptr[Diagnostic]:
+                                                fd.set_explanation(String.make("Function-typed parameters only accept function or closure values — pass a function name, a closure, or None." to cstr))
                             // Phase 5 slice 17: propagate the param's List
                             // elem type into list-literal args — same
                             // first-item inference bug as the VarDecl path
