@@ -13,7 +13,13 @@ set -u
 ROOT=/home/red-x/code/nizam-lang/mantiq
 TOOLS=/home/red-x/.local/share/nizam-tools
 LOG=$TOOLS/rtunlink.log
-BUILDER=$TOOLS/nizam-self-promoted
+# BUILDER is the current promoted compiler. The old Nov 19
+# nizam-self-promoted can no longer compile the new sources (it leaves a
+# stray module-level getelementptr for version.nz's aggregate String
+# global) — the chain advances one generation each round. nizam-new
+# inherited the baked link line (runtime.c listed, never pulled), so the
+# runtime-unlink verification below still holds.
+BUILDER=$TOOLS/nizam-new
 BIN=$TOOLS/nizam-new-fixed7
 WRAP=$TOOLS/nizam-new-wrap
 STATE=$TOOLS/rt_nolink.state

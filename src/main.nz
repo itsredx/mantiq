@@ -7,6 +7,7 @@ from std.string import String, StringBuilder
 // DECODED exit status (raw wait status had been leaking into returns until
 // now).  mkdir()/access() stay fn-scoped raw externs until std.fs exists.
 from std.sys import now_monotonic_ns, pid, pointer_size, system_ref
+from version import NIZAM_VERSION
 
 import borrowck
 from borrowck import BorrowChecker
@@ -2252,7 +2253,7 @@ fn main(argc as i32, argv as ptr[cstr]) as i32:
     if prof_flag:
         mantiq_set_profile_active(1 to i32)
     if argc < 2:
-        let _p3 as i32 = printf("%s Self-Hosting Compiler v0.1.0\nUsage: %s <command> [options]\n  build <file.nz> [-o <out>] [--target <triple>] [--release|--debug] [--profile]\n  run <file.nz> [--target <triple>] [--release|--debug] [--profile]\n  check <file.nz> [--profile]\n  version\n" to cstr, self_name, bin_name)
+        let _p3 as i32 = printf("%s Self-Hosting Compiler v%s\nUsage: %s <command> [options]\n  build <file.nz> [-o <out>] [--target <triple>] [--release|--debug] [--profile]\n  run <file.nz> [--target <triple>] [--release|--debug] [--profile]\n  check <file.nz> [--profile]\n  version\n" to cstr, self_name, NIZAM_VERSION.data to cstr, bin_name)
         let _f1 as i32 = fflush(None to ptr)
         return 0 to i32
     let cmd as cstr = get_arg(argv, 1 to i32)
@@ -2286,7 +2287,7 @@ fn main(argc as i32, argv as ptr[cstr]) as i32:
             ri = ri + 1 to i32
         return start_repl(repl_mode, prof_flag, resume_flag, resume_path)
     if strcmp(cmd, "version" to cstr) == 0 or strcmp(cmd, "--version" to cstr) == 0:
-        let _p4 as i32 = printf("%s Self-Hosting Compiler v0.1.0\n" to cstr, self_name)
+        let _p4 as i32 = printf("%s Self-Hosting Compiler v%s\n" to cstr, self_name, NIZAM_VERSION.data to cstr)
         let _f2 as i32 = fflush(None to ptr)
         return 0 to i32
     if strcmp(cmd, "check" to cstr) == 0:

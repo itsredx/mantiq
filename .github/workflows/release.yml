@@ -29,6 +29,14 @@ jobs:
       - name: Version from tag
         run: echo "VER=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
+      - name: Stamp version from tag
+        run: |
+          # src/version.nz is the single version constant (main.nz prints
+          # it). Release builds carry the tag version; dev builds keep
+          # the committed 0.1.0.
+          sed -i "s/^public let NIZAM_VERSION as String = \".*\"/public let NIZAM_VERSION as String = \"${VER}\"/" mantiq/src/version.nz
+          grep NIZAM_VERSION mantiq/src/version.nz
+
       - name: Install patchelf
         run: |
           sudo apt-get update -qq

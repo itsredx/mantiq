@@ -202,8 +202,12 @@ Documented in `docs/jit-design.md` (self-JIT addendum). In order:
   `libtree-sitter-mantiq.so`; packages ship a precompiled
   `tree_sitter_helper.o` (link prefers it; no tree-sitter headers
   needed at user compile time).
-- [ ] **`nizam version` stamping**: `version` reports v0.1.0; wire a
-  build-time version define so release builds stamp automatically.
+- [x] **`nizam version` stamping** (DONE 2026-12-04): `src/version.nz`
+  holds `NIZAM_VERSION` as the single constant; `main.nz` imports it
+  for `nizam version` + the usage banner; release.yml stamps it from
+  the tag (`s/…/${GITHUB_REF_NAME#v}/`) before the self-host build —
+  no `-D` define mechanism needed. Verified: `nizam version` →
+  `v0.1.0`, banner → `v0.1.0`, stamp sed → `v9.9.9-test`.
 
 ## 3a. Release workflow status (v0.1.0 GREEN, 2026-12-03)
 
