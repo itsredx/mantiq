@@ -3745,8 +3745,17 @@
                       "value": ":"
                     },
                     {
-                      "type": "SYMBOL",
-                      "name": "block_body"
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SYMBOL",
+                          "name": "block_body"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "statement"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -3850,8 +3859,17 @@
                       "value": ":"
                     },
                     {
-                      "type": "SYMBOL",
-                      "name": "block_body"
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SYMBOL",
+                          "name": "block_body"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "statement"
+                        }
+                      ]
                     }
                   ]
                 }

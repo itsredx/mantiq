@@ -559,7 +559,7 @@ module.exports = grammar({
         optional($.return_annotation),
       optional(choice(
         seq('=>', $.expression),
-        seq(':', $.block_body)
+        seq(':', choice($.block_body, $.statement))
       ))
     ),
 
@@ -571,7 +571,7 @@ module.exports = grammar({
       optional($.return_annotation),
       optional(choice(
         seq('=>', $.expression),
-        seq(':', $.block_body)
+        seq(':', choice($.block_body, $.statement))
       ))
     ),
 

@@ -25,6 +25,10 @@
           "named": true
         },
         {
+          "type": "statement",
+          "named": true
+        },
+        {
           "type": "typed_params",
           "named": true
         }
@@ -1797,6 +1801,10 @@
         },
         {
           "type": "return_annotation",
+          "named": true
+        },
+        {
+          "type": "statement",
           "named": true
         },
         {

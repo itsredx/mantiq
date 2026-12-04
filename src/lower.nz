@@ -1998,6 +1998,17 @@ struct Lowerer:
                             (deref ret_type_annot).is_mut = False
                 elif strcmp(c_kind, "block_body" to cstr) == 0 or strcmp(c_kind, "block" to cstr) == 0:
                     body_ast = self.lower_node(ref child)
+                elif strcmp(c_kind, "statement" to cstr) == 0 or strcmp(c_kind, "jump_stmt" to cstr) == 0 or strcmp(c_kind, "expr_stmt" to cstr) == 0:
+                    // One-line body (`fn(x): stmt`): keep expression
+                    // semantics (closure block bodies don't auto-return a
+                    // value). `return e` unwraps to its expression, the
+                    // rest is the expression form.
+                    let stmt_node as ptr[Node] = self.lower_node(ref child)
+                    if stmt_node != None to ptr[Node]:
+                        if node_kind(stmt_node) == NodeType.ReturnStmt:
+                            body_ast = node_body(stmt_node)
+                        else:
+                            body_ast = stmt_node
                 elif strcmp(c_kind, "expression" to cstr) == 0:
                     // expression body after =>
                     body_ast = self.lower_node(ref child)
@@ -2261,6 +2272,20 @@ struct Lowerer:
                         j = j + 1 to u32
                 elif strcmp(c_kind, "block_body" to cstr) == 0 or strcmp(c_kind, "block" to cstr) == 0:
                     body_ast = self.lower_node(ref child)
+                elif strcmp(c_kind, "statement" to cstr) == 0 or strcmp(c_kind, "jump_stmt" to cstr) == 0 or strcmp(c_kind, "expr_stmt" to cstr) == 0:
+                    // One-line body (`fn f(): stmt`): synthesize a
+                    // single-statement block so void fns and plain
+                    // statements flow the normal block path.
+                    let stmt_node as ptr[Node] = self.lower_node(ref child)
+                    if stmt_node != None to ptr[Node]:
+                        let stmts as List[ptr[Node]] = List[ptr[Node]]()
+                        stmts.append(stmt_node)
+                        let blk as ptr[Node] = make_node(NodeType.BlockStmt, self.get_span(ref child))
+                        let blk_data as ptr[BlockStmtData] = make_ast[BlockStmtData](1 to usize) to ptr[BlockStmtData]
+                        (deref blk_data).declarations = stmts
+                        (deref blk_data).auto_drops = List[String]()
+                        (deref blk).data = blk_data to ptr[u8]
+                        body_ast = blk
                 elif strcmp(c_kind, "return_annotation" to cstr) != 0 and strcmp(c_kind, "generic_params" to cstr) != 0 and strcmp(c_kind, "typed_params" to cstr) != 0 and strcmp(c_kind, "identifier" to cstr) != 0 and strcmp(c_kind, "decorator" to cstr) != 0 and strcmp(c_kind, "fun_modifier" to cstr) != 0 and strcmp(c_kind, "extern" to cstr) != 0:
                     let expr_node as ptr[Node] = self.lower_node(ref child)
                     if expr_node != None to ptr[Node]:

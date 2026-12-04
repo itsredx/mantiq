@@ -95,9 +95,26 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   `0xFFFFFFFFFFFFFFFF` as u64=18446744073709551615 / as i64=-1,
   hex arithmetic (`0x10 + 0xF`=31). Unpinned literals still default
   to i32 (pre-existing).
-- [ ] **One-line fn body** (`fn f(v as i32) as i32: return v+5`) is a
-  parser limitation with no hint. At minimum, a parser error pointing
-  at the multi-line form.
+- [x] **One-line fn body** (`fn f(v as i32) as i32: return v+5`, FIXED
+  2026-12-04): the grammar only allowed `: block_body` (newline+indent)
+  or `=> expr`, so a same-line `: stmt` silently produced an EMPTY
+  function body and sema reported the misleading "missing return
+  statement in function 'f'". Fix: `named_function`/`anonymous_function`
+  now accept `: choice($.block_body, $.statement)` (same pattern as
+  `if_stmt`); `lower_fun_decl` synthesizes a single-statement block for
+  the body (void fns + plain statements flow the normal block path);
+  `lower_fun_expr` keeps expression semantics (`return e` unwraps to
+  its expression — closure block bodies don't auto-return a value).
+  Verified: `fn add(a,b) as i32: return a + b` → 5; void one-liners
+  (`fn beep(): printf(...)`); `fn notify(msg as String): printf(...,
+  msg.data to cstr)`; closure one-liner `fn(x as i32) as i32: x + 1`.
+  Found + fixed alongside: **string literal at a String-typed param**
+  passed the raw rodata char* while the callee loads a
+  { ptr, len, cap } struct from it (garbage .data → segfault) —
+  `notify("hi")` crashed while `notify(s)` worked. Call-arg emit now
+  materializes an owned String struct for literals at String params
+  (same clone+insertvalue+spill as String VarDecl init).
+
 - [ ] **REPL blank-line delimiter vs fn bodies with internal blank
   lines** fragments the body into orphan blocks that surface as E0101
   "undeclared variable" at the fragment's first line — far from the

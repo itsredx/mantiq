@@ -9417,6 +9417,83 @@ struct LLVMCodegen:
                             append_cstr(ref (deref self).main_out, ", 0\n")
                             arg_val = d_ext
                             arg_type = String.make("ptr" to cstr)
+            // String literal -> String-typed param: a bare literal emits a
+            // rodata char* (arg_type ptr), but the callee loads a
+            // { ptr, len, cap } STRUCT from the param — passing the char*
+            // directly makes the callee read the literal's bytes as the
+            // struct (garbage .data pointer -> segfault in printf %s).
+            // Materialize an owned String struct (same as String-typed
+            // VarDecl init) and pass a spill of it.
+            var exp_is_str_struct as bool = False
+            if strcmp(expected_p_type.data to cstr, "{ ptr, i64, i64 }" to cstr) == 0 or strcmp(expected_p_type.data to cstr, "{ ptr, i32, i32 }" to cstr) == 0:
+                exp_is_str_struct = True
+            if not exp_is_str_struct and callee_t != None to ptr[Type] and (deref callee_t).kind == TypeKind.Function:
+                let s_params as ptr[List[Type]] = ref (deref callee_t).param_types
+                if s_params != None to ptr[List[Type]] and a_idx < (deref s_params).length():
+                    let sexp_t as ptr[Type] = ref (deref s_params)[a_idx]
+                    if sexp_t != None to ptr[Type] and ((deref sexp_t).kind == TypeKind.String or (deref sexp_t).kind == TypeKind.Utf8Str or (deref sexp_t).kind == TypeKind.AsciiStr):
+                        exp_is_str_struct = True
+            if exp_is_str_struct and node_kind(arg_node) == NodeType.StringLiteral and strcmp(arg_type.data to cstr, "ptr" to cstr) == 0:
+                let s_sp as ptr[String] = node_str_val_ptr(arg_node)
+                var raw_len2 as i64 = 0 to i64
+                if (s_sp to ptr[u8]) != (None to ptr[u8]):
+                    raw_len2 = (deref s_sp).len to i64
+                    let s_data2 as ptr[u8] = (deref s_sp).data
+                    if (s_data2 to ptr[u8]) != (None to ptr[u8]) and raw_len2 >= 2 to i64 and (deref s_data2) == 34 to u8:
+                        raw_len2 = raw_len2 - 2 to i64
+                    elif (s_data2 to ptr[u8]) != (None to ptr[u8]) and raw_len2 == 3 to i64 and (deref s_data2) == 39 to u8:
+                        raw_len2 = 1 to i64
+                var data_reg2 as ptr[u8] = arg_val
+                if raw_len2 > 0 to i64:
+                    let nb_reg2 as ptr[u8] = self.fresh_temp()
+                    append_cstr(ref (deref self).main_out, "  ")
+                    append_cstr(ref (deref self).main_out, nb_reg2 to cstr)
+                    append_cstr(ref (deref self).main_out, " = call ptr @__nizam_str_clone(ptr ")
+                    append_cstr(ref (deref self).main_out, arg_val to cstr)
+                    append_cstr(ref (deref self).main_out, ", i64 ")
+                    append_i64(ref (deref self).main_out, raw_len2)
+                    append_cstr(ref (deref self).main_out, ")\n")
+                    data_reg2 = nb_reg2
+                else:
+                    data_reg2 = "null" to ptr[u8]
+                let str_ty2 as String = if (deref self).target.pointer_size == 4 to usize: String
+                    .make("{ ptr, i32, i32 }" to cstr) else: String
+                    .make("{ ptr, i64, i64 }" to cstr)
+                let str_len_tok2 as cstr = if (deref self).target.pointer_size == 4 to usize: "i32" to cstr else: "i64" to cstr
+                let s_ins0 as ptr[u8] = self.fresh_temp()
+                append_cstr(ref (deref self).main_out, "  ")
+                append_cstr(ref (deref self).main_out, s_ins0 to cstr)
+                append_cstr(ref (deref self).main_out, " = insertvalue ")
+                append_str(ref (deref self).main_out, str_ty2)
+                append_cstr(ref (deref self).main_out, " undef, ptr ")
+                append_cstr(ref (deref self).main_out, data_reg2 to cstr)
+                append_cstr(ref (deref self).main_out, ", 0\n")
+                let s_ins1 as ptr[u8] = self.fresh_temp()
+                append_cstr(ref (deref self).main_out, "  ")
+                append_cstr(ref (deref self).main_out, s_ins1 to cstr)
+                append_cstr(ref (deref self).main_out, " = insertvalue ")
+                append_str(ref (deref self).main_out, str_ty2)
+                append_cstr(ref (deref self).main_out, " ")
+                append_cstr(ref (deref self).main_out, s_ins0 to cstr)
+                append_cstr(ref (deref self).main_out, ", ")
+                append_cstr(ref (deref self).main_out, str_len_tok2)
+                append_cstr(ref (deref self).main_out, " ")
+                append_i64(ref (deref self).main_out, raw_len2)
+                append_cstr(ref (deref self).main_out, ", 1\n")
+                let s_ins2 as ptr[u8] = self.fresh_temp()
+                append_cstr(ref (deref self).main_out, "  ")
+                append_cstr(ref (deref self).main_out, s_ins2 to cstr)
+                append_cstr(ref (deref self).main_out, " = insertvalue ")
+                append_str(ref (deref self).main_out, str_ty2)
+                append_cstr(ref (deref self).main_out, " ")
+                append_cstr(ref (deref self).main_out, s_ins1 to cstr)
+                append_cstr(ref (deref self).main_out, ", ")
+                append_cstr(ref (deref self).main_out, str_len_tok2)
+                append_cstr(ref (deref self).main_out, " ")
+                append_i64(ref (deref self).main_out, raw_len2)
+                append_cstr(ref (deref self).main_out, ", 2\n")
+                arg_val = s_ins2
+                arg_type = str_ty2
             if is_struct_byval(arg_type):
                 let t_spill as ptr[u8] = self.fresh_temp()
                 append_cstr(ref (deref self).main_out, "  ")
