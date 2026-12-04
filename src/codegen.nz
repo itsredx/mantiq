@@ -1336,6 +1336,24 @@ fn set_repl_extern_globals(v as bool):
     repl_extern_globals = v
 
 
+// JIT §2 (per-module .so cache): REPL stub mode. repl_stub_row is the
+// row boundary of the last CHAINED snippet (accum_rows after its
+// commit); 0 = disabled. emit_fun_decl emits a declare instead of a
+// define for fns declared at rows < repl_stub_row — the body already
+// lives in the .so chain, so each new snippet module is O(snippet) and
+// prior modules are never re-emitted or recompiled. Deferred
+// (declaration-only) snippets sit at rows >= repl_stub_row, so their
+// fns still ride into the next executing .so verbatim (the J1a
+// deferral is untouched). main.nz sets it per compile; a fresh session
+// or a resume without a restored .so chain starts at 0, so the first
+// executing snippet rebuilds all bodies (re-establishing the chain).
+var repl_stub_row as i64 = 0 to i64
+
+
+fn set_repl_stub_row(v as i64):
+    repl_stub_row = v
+
+
 struct LLVMCodegen:
     public var type_out as StringBuilder
     public var outlined_out as StringBuilder
@@ -3973,7 +3991,16 @@ struct LLVMCodegen:
                     if init_node != None to ptr[Node] and not (deref self).global_init_exprs.has(v_name):
                         let ik_g as NodeType = node_kind(init_node)
                         let is_cstr_lit as bool = ik_g == NodeType.StringLiteral and strcmp(v_type.data to cstr, "ptr" to cstr) == 0
-                        if ik_g != NodeType.NumberLiteral and ik_g != NodeType.ColorLiteral and not is_cstr_lit:
+                        // REPL whole-accum recompiles re-walk PRIOR
+                        // snippets' globals — their runtime inits already
+                        // executed when their own snippet ran, and the
+                        // first-loaded interposed copy holds the live
+                        // value; re-storing would corrupt it (e.g. a
+                        // `now_monotonic_ns()` init re-running per
+                        // snippet). Only THIS snippet's globals (row >=
+                        // repl_stmt_min_row) record.
+                        let gi_row_ok as bool = not repl_mode or node_span(decl).start_row >= repl_stmt_min_row
+                        if ik_g != NodeType.NumberLiteral and ik_g != NodeType.ColorLiteral and not is_cstr_lit and gi_row_ok:
                             (deref self).global_init_exprs[v_name] = init_node
                             (deref self).global_init_names.append(v_name)
 
@@ -4479,6 +4506,33 @@ struct LLVMCodegen:
             p_idx = p_idx + 1 to i64
         set_dict_str(ref (deref self).fn_sig_by_name, name, fn_sig32.to_string())
         set_dict_str(ref (deref self).fn_ret_by_name, name, ret_type)
+        // JIT §2 (per-module .so cache): stub mode — a fn declared in a
+        // PRIOR chained snippet (row < repl_stub_row) emits a declare
+        // instead of a define. param_buf here carries the define's
+        // exact param ABI (by-value structs already ptr-ified), so the
+        // declare matches the .so chain's definition byte-for-byte.
+        // Registering in external_decls makes call sites skip their own
+        // declare (they'd be identical) and keeps fn-pointer references
+        // resolving through the chain — same binding as the re-emitted
+        // dead copies this replaces. user main is never stubbed (the
+        // synthetic-main/global-init paths key on it).
+        if repl_stub_row > 0 and not is_main:
+            let st_span as Span = node_span(node)
+            if st_span.start_row < repl_stub_row:
+                if not (deref self).external_decls.has(name):
+                    set_dict_bool(ref (deref self).external_decls, name, True)
+                    append_cstr(ref (deref self).type_out, "declare ")
+                    append_str(ref (deref self).type_out, ret_type)
+                    append_cstr(ref (deref self).type_out, " @")
+                    append_str(ref (deref self).type_out, name)
+                    append_cstr(ref (deref self).type_out, "(")
+                    if param_buf.buffer != None to ptr[u8]:
+                        append_cstr(ref (deref self).type_out, param_buf.buffer to cstr)
+                    append_cstr(ref (deref self).type_out, ")\n\n")
+                param_buf.deinit()
+                fn_sig32.deinit()
+                (deref self).current_struct_name = saved_struct_name
+                return
         fn_sig32.deinit()
         append_cstr(ref (deref self).main_out, "define ")
         append_str(ref (deref self).main_out, ret_type)

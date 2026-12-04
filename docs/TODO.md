@@ -173,9 +173,17 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
 
 Documented in `docs/jit-design.md` (self-JIT addendum). In order:
 
-- [ ] **Per-module `.so` cache keyed by module hash** — today the whole
-  session recompiles per snippet (~linear in session size). UI scale
-  wants recompile-only-changed-modules.
+- [x] **Per-module `.so` cache** (DONE 2026-12-04): each snippet
+  compiles as its own module — `repl_stub_cutoff` (main.nz) tracks the
+  last chained snippet's row; codegen emits `declare` instead of
+  `define` for fns from prior chained snippets (bodies live in the
+  `.so` chain — the chain IS the cache; nothing prior is recompiled).
+  Deferred snippets' fns still ride into the next executing `.so`
+  (J1a untouched); sema keeps full visibility, so redefinitions,
+  structs, and globals work unchanged. Verified: stubbed declares
+  byte-exact vs the define ABI; cross-snippet calls, methods, mutable
+  globals, hot reload, resume, and JITERR-retry all correct. Remaining
+  linear cost: the parse+sema walk (the forward-refs item below).
 - [ ] **Forward refs across snippets** fail at sema (E0101) — modules
   must load leaves-first. Fix = lazy cross-module resolution (defer
   undefined-symbol binding to load time instead of sema rejection).

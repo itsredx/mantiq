@@ -13,7 +13,7 @@ import borrowck
 from borrowck import BorrowChecker
 from cfg import CFGAnalyzer
 import codegen
-from codegen import LLVMCodegen, get_repl_pending_stmts, set_repl_extern_globals, set_repl_mode, set_repl_pending_stmts, set_repl_stmt_min_row
+from codegen import LLVMCodegen, get_repl_pending_stmts, set_repl_extern_globals, set_repl_mode, set_repl_pending_stmts, set_repl_stmt_min_row, set_repl_stub_row
 from dce import DeadCodeEliminator
 from error import DiagnosticEngine
 from fmt import fmt_transform
@@ -1682,6 +1682,17 @@ var repl_soshared as bool = False
 var repl_prev_sos_cstr as cstr = None to cstr
 
 
+// JIT §2 (per-module .so cache): row boundary of the last CHAINED
+// snippet (accum_rows after an executing snippet's commit). Codegen
+// stubs fns declared at rows < this into extern declares — their
+// bodies live in the .so chain. Deferred (declaration-only) snippets
+// advance accum_rows WITHOUT advancing this, so their fns ride into
+// the next executing .so verbatim. Fresh sessions and resumes without
+// a restored chain start at 0 (first executing snippet rebuilds all
+// bodies, re-establishing the chain).
+var repl_stub_cutoff as i64 = 0
+
+
 // Slice 41 (JIT J0.0): interactive REPL — reads snippet lines until a
 // JIT J2 slice 2: write the accumulated session source to the session
 // file (mkdir -p the parent directory first). Best-effort — failures
@@ -2044,10 +2055,12 @@ fn start_repl(
         if exec_live:
             repl_soshared = True
             set_repl_extern_globals(True)
+            set_repl_stub_row(repl_stub_cutoff)
             let _so as i32 = sprintf(out_buf, "/tmp/nizam_repl_%d_%d.so" to cstr, pidv, snip_no)
         else:
             repl_soshared = False
             set_repl_extern_globals(False)
+            set_repl_stub_row(0)
             let _so as i32 = sprintf(out_buf, "/tmp/nizam_repl_%d_%d" to cstr, pidv, snip_no)
         var perf as PerfState = perf_init()
         perf.enabled = prof_flag
@@ -2092,6 +2105,7 @@ fn start_repl(
                     let _so2 as i32 = sprintf(out_buf, "/tmp/nizam_repl_%d_%d" to cstr, pidv, snip_no)
                     repl_soshared = False
                     set_repl_extern_globals(False)
+                    set_repl_stub_row(0)
                     let ok2 as bool = compile_source(work_buf to cstr, repl_path, out_buf to cstr, default_mode, "x86_64-unknown-linux-gnu" to cstr, ref perf, False, False, "/tmp" to cstr, False)
                     if ok2:
                         var nl_f as usize = 0 to usize
@@ -2123,6 +2137,12 @@ fn start_repl(
                     memcpy((sos_buf to usize + sos_len + 1 to usize) to ptr, out_buf, ob_len + 1 to usize)
                     sos_len = sos_len + ob_len + 1 to usize
                     repl_prev_sos_cstr = sos_buf to cstr
+                    // JIT §2: this snippet's .so is chained — its fns
+                    // (and everything before it) are now resolvable
+                    // through the chain, so the stub cutoff advances to
+                    // the current accumulation boundary. Deferred
+                    // commits (below) do NOT advance it.
+                    repl_stub_cutoff = accum_rows
                 else:
                     // JITERR or unexpected reply: not accumulated
                     let _pj as i32 = printf("jit: %s\n" to cstr, rc_buf to cstr)

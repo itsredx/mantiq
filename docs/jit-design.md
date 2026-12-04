@@ -273,13 +273,33 @@ Known gaps for Flutter-style UI hot reload (the target use case):
 
 - Forward refs across snippets fail at sema (E0101) — modules must be
   loaded leaves-first, or lazy cross-module resolution is needed.
-- Whole-session recompilation per snippet (~linear in session size).
-  UI-framework scale wants a per-module `.so` cache keyed by module
-  hash so only changed modules recompile.
+- Parse+sema of the accumulated session source still runs per snippet
+  (~linear in session size); only CODE emission is now incremental (see
+  the per-module `.so` note below). UI-framework scale wants lazy
+  cross-module resolution so unchanged modules aren't re-parsed.
 - Struct-layout changes are hot-restart, not hot-reload (by-value
   aggregate ABI).
 - Fn-pointer/indirect calls bind at the first load; a redefined fn
   reached only through a stored pointer keeps the old body.
+
+**Per-module `.so` cache (2026-12-04):** the "whole-session recompile
+per snippet" concern is resolved at the code level — each snippet now
+compiles as its own module. `repl_stub_cutoff` (main.nz) tracks the row
+boundary of the last CHAINED snippet; codegen (`repl_stub_row`) emits a
+`declare` instead of a `define` for fns declared at rows < the cutoff
+(the body already lives in the .so chain — the chain IS the per-module
+cache, nothing prior is ever recompiled). The declare reuses the
+define's exact param ABI (param_buf) and registers in
+`external_decls`, so call sites skip their identical declare and
+fn-pointer references still resolve through the chain. Deferred
+(declaration-only) snippets advance accum_rows WITHOUT advancing the
+cutoff, so their fns ride into the next executing .so verbatim (J1a
+deferral untouched). Sema/typecheck keep full visibility of the
+accumulated source — redefinitions (J2 versioning), structs, and
+globals work unchanged; a fresh session or a resume without a restored
+chain starts the cutoff at 0, so the first executing snippet rebuilds
+all bodies (re-establishing the chain). Remaining linear cost: the
+parse+sema walk of the accumulated source (the forward-refs item).
 
 ### J3 — Research tiering (paper-track, see research doc)
 
