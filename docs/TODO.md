@@ -115,10 +115,23 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   materializes an owned String struct for literals at String params
   (same clone+insertvalue+spill as String VarDecl init).
 
-- [ ] **REPL blank-line delimiter vs fn bodies with internal blank
-  lines** fragments the body into orphan blocks that surface as E0101
-  "undeclared variable" at the fragment's first line — far from the
-  cause. Should detect a blank line inside a fn body and say so.
+- [x] **REPL blank-line delimiter vs fn bodies with internal blank
+  lines** (FIXED 2026-12-04): a blank line cut the snippet mid-body —
+  the header snippet `fn f():` alone surfaced a cryptic E0101
+  "undeclared variable" AT THE HEADER ITSELF (parser error-recovery on
+  the empty body), and the following indented lines arrived as orphan
+  fragments. Two fixes: (1) sema — an UNANNOTATED fn whose body
+  contains `return <value>` stayed Void while codegen emitted
+  `ret <T>`, invalid IR even in plain files ("value doesn't match
+  function result type 'void'"); FunDecl now infers the return type
+  from the body, mirroring the existing ClosureExpr branch. (2) REPL —
+  a blank line whose snippet ends with an open block header (last
+  non-blank line ends with `:`) is ABSORBED instead of cutting, so fn
+  bodies may contain blank lines (the parser accepts them); a blank
+  line after the body still runs the snippet. Note printed once per
+  session. Verified: header+blank+body+blank+`f()` compiles and runs;
+  normal blank-run delimiter unchanged.
+
 - [ ] **Missing-import silent zeros**: calling a stdlib fn
   (e.g. `String.make`) without the import snippet compiles but returns
   a zero value (`len=0 data=(null)`) instead of an "unknown function"

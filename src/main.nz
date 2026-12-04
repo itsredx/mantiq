@@ -1814,6 +1814,8 @@ fn start_repl(
     set_sema_repl_mode(True)
     var snip_no as i32 = 0
     var eof_hit as bool = False
+    // Blank-line-vs-open-body note: shown once per session.
+    var blank_note_shown as bool = False
     // Slice 43 (JIT J0.2): persistent ctypes executor child. Spawned
     // once per session: stdin = a command pipe (we write .so paths),
     // stdout inherited (snippet printf output), stderr = a result pipe
@@ -1992,7 +1994,32 @@ fn start_repl(
                 elif c == 10 to u8:
                     line_done = True
                     if lb_len == 0 to usize:
-                        snip_done = True
+                        // Blank line = run delimiter — UNLESS the snippet's
+                        // last non-blank line ends with ':' (open fn/if/
+                        // for/match header): the body is still open, so
+                        // absorb the blank and keep reading. Cutting here
+                        // orphans the body into fragments that surface as
+                        // a cryptic E0101 far from the cause (the parser
+                        // itself accepts blank lines inside a block body).
+                        var header_open as bool = False
+                        var scan_end as usize = snip_len
+                        while scan_end > 0 to usize and (deref ((snip_buf to usize + scan_end - 1 to usize) to ptr[u8])) == 10 to u8:
+                            scan_end = scan_end - 1 to usize
+                        if scan_end > 0 to usize:
+                            var scan_start as usize = scan_end
+                            while scan_start > 0 to usize and (deref ((snip_buf to usize + scan_start - 1 to usize) to ptr[u8])) != 10 to u8:
+                                scan_start = scan_start - 1 to usize
+                            var le as usize = scan_end
+                            while le > scan_start and ((deref ((snip_buf to usize + le - 1 to usize) to ptr[u8])) == 32 to u8 or (deref ((snip_buf to usize + le - 1 to usize) to ptr[u8])) == 9 to u8):
+                                le = le - 1 to usize
+                            if le > scan_start and (deref ((snip_buf to usize + le - 1 to usize) to ptr[u8])) == 58 to u8:
+                                header_open = True
+                        if header_open:
+                            if not blank_note_shown:
+                                let _hn as i32 = printf("[note: body still open — blank lines inside a body are kept; a blank line after the body runs the snippet]\n" to cstr)
+                                blank_note_shown = True
+                        else:
+                            snip_done = True
                     else:
                         deref ((snip_buf to usize + (snip_len + lb_len) to usize) to ptr[u8]) = 10 to u8
                         snip_len = snip_len + lb_len + 1 to usize

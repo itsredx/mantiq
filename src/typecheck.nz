@@ -1675,6 +1675,19 @@ struct TypeChecker:
 
             if node_body(node) != None to ptr[Node]:
                 let dummy3 as ptr[Type] = self.typecheck_node(node_body(node))
+                // Infer return type from the body when unannotated
+                // (mirrors the ClosureExpr branch). Without this the fn
+                // stays Void while codegen emits `ret <T>` for the body's
+                // return statement — invalid IR ("value doesn't match
+                // function result type 'void'").
+                if ret_annot == None to ptr[TypeAnnotation]:
+                    let declared_rt as ptr[Type] = (deref f_type).return_type
+                    if declared_rt != None to ptr[Type] and (deref declared_rt).kind == TypeKind.Void:
+                        let inf_rt as ptr[Type] = (deref self_ptr).inferred_return_type
+                        if inf_rt != None to ptr[Type]:
+                            let ik_rt as TypeKind = (deref inf_rt).kind
+                            if ik_rt != TypeKind.Void and ik_rt != TypeKind.Any and ik_rt != TypeKind.Unknown:
+                                (deref f_type).return_type = inf_rt
             // Validate return type if declared return type is not Void/Any/Unknown (skip for extern and bodyless declarations)
             if not node_is_extern(node) and node_body(node) != None to ptr[Node]:
                 let declared_ret as ptr[Type] = (deref f_type).return_type
