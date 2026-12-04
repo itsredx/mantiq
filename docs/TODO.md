@@ -53,7 +53,14 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   Also: clang <15 cannot consume the emitted `.ll` at all (`ptr`
   opaque-pointer types rejected; clang 14 on ubuntu-22.04 fails with
   `expected type`) — the release workflow installs zig 0.14.1 for the
-  link. gcc cannot read `.ll` either.
+  link. gcc cannot read `.ll` either. FIX (2026-12-04, pending gate):
+  the lib-dir sprintf arg lists passed 24 args for 21 placeholders
+  (one extra `lib_dir` per `||` segment, so the third segment
+  shifted); verified by placeholder/arg count scan over every cmd_buf
+  sprintf and by forcing the zig→gcc→clang fallback locally (zig
+  shimmed to fail, gcc can't read `.ll`, clang 23 links and the binary
+  runs). The committed SEED binary still carries the old baked args —
+  masked there too because CI installs zig for the link.
 
 - [x] **Fn-type param mismatch not checked at sema** (p33c, FIXED
   2026-12-04): typecheck.nz Function-callee arg loop now validates
