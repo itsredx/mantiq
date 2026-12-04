@@ -2355,6 +2355,56 @@ struct TypeChecker:
                             coll_recv_k = (deref (deref coll_recv_t).payload).kind
                         let coll_mname as String = node_name(callee)
                         if coll_mname.data != None to ptr[u8]:
+                            // Missing-import diagnostic: String call-methods
+                            // (`s.upper()`) map in codegen to `@String_<m>`,
+                            // which is only defined when std.string is
+                            // imported (its decls merge into the program).
+                            // Without the import the link dies on an
+                            // undefined symbol far from the cause — report
+                            // the real problem in sema instead. (List/Dict
+                            // methods are prelude-provided and need no
+                            // import.) A scope symbol with the same name
+                            // (e.g. an imported fn) suppresses the check —
+                            // conservative, no false positives. Bare `String`
+                            // as the receiver (`String.make(...)`) typechecks
+                            // to Any when no String symbol is in scope, so
+                            // the identifier form is covered here too.
+                            var is_string_recv as bool = False
+                            if coll_recv_k == TypeKind.String:
+                                is_string_recv = True
+                            elif coll_recv_k == TypeKind.Struct:
+                                // Bare `String` (`String.make(...)`) resolves
+                                // through the BUILTIN global symbol (decl_node
+                                // == None) to a Struct marker named "String" —
+                                // treat it as a String receiver too. A
+                                // user-declared struct String keeps today's
+                                // behavior.
+                                let srn2 as String = (deref coll_recv_t).name
+                                if srn2.data != None to ptr[u8] and strcmp(srn2.data to cstr, "String" to cstr) == 0:
+                                    let ssym2 as ptr[Symbol] = (deref (deref self).sema).lookup_symbol(srn2)
+                                    if ssym2 == None to ptr[Symbol] or (deref ssym2).decl_node == None to ptr[Node]:
+                                        is_string_recv = True
+                            if is_string_recv:
+                                let ss_key as String = String.make("std.string" to cstr)
+                                if (deref (deref self).sema).loaded_modules.has(ss_key) == False:
+                                    let m_sym as ptr[Symbol] = (deref (deref self).sema).lookup_symbol(coll_mname)
+                                    // Only a USER symbol (decl_node set, e.g.
+                                    // a locally defined fn of the same name)
+                                    // suppresses the check — builtin decl-less
+                                    // globals (`make`, `printf`, ...) do not
+                                    // provide String methods.
+                                    if m_sym == None to ptr[Symbol] or (deref m_sym).decl_node == None to ptr[Node]:
+                                        let um_sb as StringBuilder = StringBuilder.make()
+                                        um_sb.append("unknown method 'String." to cstr)
+                                        um_sb.append(coll_mname.data to cstr)
+                                        um_sb.append("'" to cstr)
+                                        let um_d as ptr[Diagnostic] = (deref (deref self).sema).report_error_node("E0315" to cstr, um_sb.to_string(), node)
+                                        if um_d != None to ptr[Diagnostic]:
+                                            um_d.set_explanation(String.make("String methods are implemented in the std.string module — add `import std.string` at the top of the file. (`from std.string import <method>` does not import methods.)" to cstr))
+                                            um_d.add_help(String.make("import std.string" to cstr))
+                                        ret_type = make_type(TypeKind.Error)
+                                        set_node_inferred_type(node, ret_type)
+                                        return ret_type
                             var coll_handled as bool = True
                             if coll_recv_k == TypeKind.Dict:
                                 if strcmp(coll_mname.data to cstr, "has") == 0 or strcmp(coll_mname.data to cstr, "remove") == 0:
@@ -2579,6 +2629,46 @@ struct TypeChecker:
                                     ret_type = make_type(TypeKind.PyObject)
                             else:
                                 coll_handled = False
+                            // Unknown member on List/Dict/DictItems/Channel:
+                            // no prelude dispatch knows the name. When no std
+                            // module is loaded and the name is not in scope
+                            // either, the call cannot link (`@<Recv>_<m>` is
+                            // undefined) — report the real cause (missing
+                            // import / wrong method name) instead of an
+                            // undefined-symbol link error. PyObject receivers
+                            // are dynamic and excluded.
+                            if not coll_handled and coll_recv_k != TypeKind.PyObject:
+                                var recv_disp as String = String.make("" to cstr)
+                                if coll_recv_k == TypeKind.List:
+                                    recv_disp = String.make("List" to cstr)
+                                elif coll_recv_k == TypeKind.Dict:
+                                    recv_disp = String.make("Dict" to cstr)
+                                elif coll_recv_k == TypeKind.Channel:
+                                    recv_disp = String.make("Channel" to cstr)
+                                elif coll_recv_k == TypeKind.Struct:
+                                    // ONLY the internal DictItems marker —
+                                    // user structs fall through the generic
+                                    // path (their methods resolve via the
+                                    // MemberExpr branch) and must NOT error
+                                    // here.
+                                    let bd_nm as String = (deref coll_recv_t).name
+                                    if bd_nm.data != None to ptr[u8] and strcmp(bd_nm.data to cstr, "DictItems" to cstr) == 0:
+                                        recv_disp = bd_nm
+                                if recv_disp.len > 0 to usize and (deref (deref self).sema).loaded_modules.length() == 0 to i64:
+                                    let m_sym2 as ptr[Symbol] = (deref (deref self).sema).lookup_symbol(coll_mname)
+                                    if m_sym2 == None to ptr[Symbol] or (deref m_sym2).decl_node == None to ptr[Node]:
+                                        let um2_sb as StringBuilder = StringBuilder.make()
+                                        um2_sb.append("unknown method '" to cstr)
+                                        um2_sb.append(recv_disp.data to cstr)
+                                        um2_sb.append("." to cstr)
+                                        um2_sb.append(coll_mname.data to cstr)
+                                        um2_sb.append("'" to cstr)
+                                        let um2_d as ptr[Diagnostic] = (deref (deref self).sema).report_error_node("E0315" to cstr, um2_sb.to_string(), node)
+                                        if um2_d != None to ptr[Diagnostic]:
+                                            um2_d.set_explanation(String.make("This type has no method with that name. If the method comes from a module, import it (e.g. `import std.collections`)." to cstr))
+                                        ret_type = make_type(TypeKind.Error)
+                                        set_node_inferred_type(node, ret_type)
+                                        return ret_type
                             if coll_handled:
                                 set_node_inferred_type(node, ret_type)
                                 return ret_type

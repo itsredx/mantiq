@@ -132,11 +132,42 @@ diagnostics. Found via `probes/p33c.nz` and the self-JIT work.
   session. Verified: header+blank+body+blank+`f()` compiles and runs;
   normal blank-run delimiter unchanged.
 
-- [ ] **Missing-import silent zeros**: calling a stdlib fn
-  (e.g. `String.make`) without the import snippet compiles but returns
-  a zero value (`len=0 data=(null)`) instead of an "unknown function"
-  error. Fixed for REPL sessions by import resolution (`0594729`), but
-  the silent-zero path still exists outside the import flow.
+- [x] **Missing-import silent zeros** (FIXED 2026-12-04): calling a
+  stdlib fn (e.g. `String.make`) without the import once compiled and
+  returned a zero value (`len=0 data=(null)`); now every shape fails
+  loudly, and the last confusing error CLASS is fixed too. Semantics
+  discovered: codegen maps any `<recv>.<m>()` member call to the LLVM
+  symbol `@<RecvType>_<m>` — defined only when (a) it is a prelude
+  builtin (ALL List/Dict/Channel table methods are — no import needed)
+  or (b) the defining std module is imported (its decls merge into the
+  program). String call-methods are ALL import-gated (`s.upper()`
+  without `import std.string` died on an undefined-symbol link error).
+  Now sema reports the real cause at the call site:
+  - String receivers (incl. bare `String.make(...)`, whose receiver
+    resolves through the decl-less builtin Struct marker) without
+    `import std.string`: `E0315 unknown method 'String.upper'` +
+    explanation (`from std.string import <method>` does not import
+    methods — the from-import form already fails with E0104 at the
+    import itself).
+  - Out-of-table members on List/Dict/DictItems/Channel receivers when
+    no std module is loaded: `E0315 unknown method 'List.frobnicate'`.
+  - Suppressed (no false positives) by: any loaded std module; a
+    USER symbol of the same name in scope (builtin decl-less globals
+    like `make`/`printf` do NOT suppress); PyObject receivers (dynamic).
+  - User-struct methods are untouched — they resolve via the MemberExpr
+    branch, and `coll_handled`'s chain-level else covers them.
+  Found + fixed alongside: **`return "<literal>"` from a
+  String-returning fn** emitted `ret { ptr, len, cap } <rodata-ptr>`
+  ("value doesn't match" IR error; pre-existing — the inferred type of
+  a StringLiteral is String, so emit_return's raw-ptr check skipped it).
+  emit_return now materializes an owned String (clone + insertvalue
+  with the real len), mirroring the String-typed param fix in
+  `4eab145`. `p.info()` on `struct Point` now runs.
+  Verified: with `import std.string` everything works; without it,
+  clean E0315 at the call; prelude methods (`l.append`, `d.has`,
+  `l.length`, `l.pop`, ...) unaffected; earlier probes
+  (one-line bodies, string-literal params, REPL blank absorb)
+  all still pass.
 
 ## 2. JIT / hot-reload gaps (Flutter-style UI target)
 
